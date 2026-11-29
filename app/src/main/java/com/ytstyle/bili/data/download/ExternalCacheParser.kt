@@ -130,12 +130,14 @@ internal object ExternalCacheParser {
             videoLabel = listOf(quality, pageLabel).filter { it.isNotEmpty() }.joinToString(" · "),
             createdAt = createdAt(root, fallbackModified),
             typeTag = root.text("type_tag"),
-            // `page_data.duration` is milliseconds in the official cache; some
-            // older entries keep it as a plain number of seconds, so a small
-            // value is lifted to the same unit.
+            // `page_data.duration` is milliseconds in most entries, but the
+            // current client writes the runtime only as `total_time_milli` at
+            // the root — without that fallback the item's duration stayed 0 and
+            // the "too small for its runtime" check could never fire.
             durationMs = run {
                 val raw = pageData?.number("duration") ?: root.number("duration") ?: 0L
-                if (raw in 1..100_000L) raw * 1000 else raw
+                val milli = if (raw in 1..100_000L) raw * 1000 else raw
+                if (milli > 0) milli else root.number("total_time_milli") ?: 0L
             },
         )
     }.getOrNull()

@@ -147,8 +147,8 @@ android {
         // and the 其他缓存 list shows covers. The 1080P+ / 1080P60 tiers are
         // labelled the way the official app labels them. Version chosen by the
         // user.
-        versionCode = 36
-        versionName = "1.15.0"
+        versionCode = 37
+        versionName = "1.15.1"
 
         vectorDrawables { useSupportLibrary = true }
     }

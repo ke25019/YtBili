@@ -77,13 +77,16 @@ import androidx.media3.ui.PlayerView
 import com.ytstyle.bili.data.download.DownloadItem
 import com.ytstyle.bili.data.download.looksIncomplete
 import com.ytstyle.bili.data.log.AppLog
+import com.ytstyle.bili.data.extcache.HevcSeiFix
 import com.ytstyle.bili.data.extcache.ShizukuDataSource
 import com.ytstyle.bili.data.extcache.ShizukuShell
 import com.ytstyle.bili.ui.components.CompactSlider
 import com.ytstyle.bili.ui.history.SimpleTopBar
 import com.ytstyle.bili.ui.theme.AppTheme
 import com.ytstyle.bili.ui.theme.YtColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.util.Locale
@@ -323,8 +326,25 @@ private fun OfflinePlayerContent(
                         "durationMs=${item.durationMs}",
                 )
             }
+            // Media3 1.5.1's HevcConfig crashes on an `hvcC` that contains a
+            // prefix SEI with a single-layer VPS (IndexOutOfBoundsException at
+            // layerInfos.get(0)). The patch flips that NAL's type on the way to
+            // the extractor; the official file stays untouched.
+            val seiPatches = withContext(Dispatchers.IO) {
+                runCatching { HevcSeiFix.patchesForService(service, item.videoPath) }
+                    .getOrElse { error ->
+                        AppLog.w("download", "hvcC probe failed: ${error.javaClass.simpleName}")
+                        emptyList()
+                    }
+            }
+            if (seiPatches.isNotEmpty()) {
+                AppLog.i(
+                    "download",
+                    "hvcC prefix-SEI workaround: ${seiPatches.size} byte(s) on ${item.id}",
+                )
+            }
             videoSource = ProgressiveMediaSource.Factory(
-                ShizukuDataSource.Factory(shizuku, item.videoPath),
+                ShizukuDataSource.Factory(shizuku, item.videoPath, seiPatches),
             ).createMediaSource(MediaItem.fromUri("shizuku://video/${item.id}"))
             audioSource = item.audioPath
                 .takeIf { it.isNotBlank() }
@@ -339,6 +359,13 @@ private fun OfflinePlayerContent(
         } else {
             val videoFile = File(item.videoPath)
             if (!videoFile.exists()) return@LaunchedEffect
+
+            // A copy made by 复制到本机 carries the same hvcC; patch it in place
+            // (idempotent) before the extractor sees it.
+            val patched = withContext(Dispatchers.IO) { HevcSeiFix.patchLocalFile(videoFile) }
+            if (patched > 0) {
+                AppLog.i("download", "hvcC prefix-SEI workaround: patched $patched byte(s) locally")
+            }
 
             // DefaultDataSource resolves `file:` URIs locally; using it (rather
             // than a raw FileDataSource) keeps the door open for a network

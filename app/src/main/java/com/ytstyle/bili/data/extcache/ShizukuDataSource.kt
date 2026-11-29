@@ -27,6 +27,15 @@ import java.io.InputStream
 class ShizukuDataSource(
     private val shell: ShizukuShell,
     private val path: String,
+    /**
+     * Byte substitutions applied on the way to the extractor.
+     *
+     * Used for [HevcSeiFix]: Media3 1.5.1 crashes on an `hvcC` that carries a
+     * prefix SEI, and flipping that NAL type in the read stream is the only
+     * way to keep playing the original cache without modifying the file
+     * another app owns.
+     */
+    private val patches: List<HevcSeiFix.BytePatch> = emptyList(),
 ) : BaseDataSource(/* isNetwork = */ false) {
 
     private var input: InputStream? = null
@@ -34,6 +43,9 @@ class ShizukuDataSource(
     private var uri: Uri = Uri.EMPTY
     private var bytesRemaining = 0L
     private var started = false
+
+    /** Absolute file offset of the next byte [read] will return. */
+    private var position = 0L
 
     override fun open(dataSpec: DataSpec): Long {
         close()
@@ -57,6 +69,7 @@ class ShizukuDataSource(
         input = ParcelFileDescriptor.AutoCloseInputStream(descriptor)
 
         uri = dataSpec.uri
+        position = start
         bytesRemaining = if (dataSpec.length >= 0) {
             dataSpec.length.coerceAtMost(total - start)
         } else {
@@ -78,6 +91,18 @@ class ShizukuDataSource(
         val wanted = minOf(length.toLong(), bytesRemaining).toInt()
         val read = stream.read(buffer, offset, wanted)
         if (read == -1) return C.RESULT_END_OF_INPUT
+        if (patches.isNotEmpty()) {
+            // Patches live in the first kilobyte (inside `moov`); only a read
+            // whose range covers one has any work to do, and a seek past the
+            // range simply matches nothing.
+            for (patch in patches) {
+                val relative = patch.offset - position
+                if (relative in 0 until read) {
+                    buffer[offset + relative.toInt()] = patch.value
+                }
+            }
+        }
+        position += read
         bytesRemaining -= read
         bytesTransferred(read)
         return read
@@ -92,6 +117,7 @@ class ShizukuDataSource(
         descriptor = null
         uri = Uri.EMPTY
         bytesRemaining = 0L
+        position = 0L
         if (started) {
             started = false
             transferEnded()
@@ -102,7 +128,8 @@ class ShizukuDataSource(
     class Factory(
         private val shell: ShizukuShell,
         private val path: String,
+        private val patches: List<HevcSeiFix.BytePatch> = emptyList(),
     ) : DataSource.Factory {
-        override fun createDataSource(): DataSource = ShizukuDataSource(shell, path)
+        override fun createDataSource(): DataSource = ShizukuDataSource(shell, path, patches)
     }
 }

@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ytstyle.bili.data.download.DownloadItem
 import com.ytstyle.bili.data.download.DownloadStore
+import com.ytstyle.bili.data.extcache.HevcSeiFix
 import com.ytstyle.bili.data.extcache.ShizukuCopy
 import com.ytstyle.bili.data.extcache.ShizukuShell
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -99,6 +100,10 @@ class OfflinePlayerViewModel @Inject constructor(
                 val videoBytes = withContext(Dispatchers.IO) {
                     ShizukuCopy.copy(service, item.videoPath, video)
                 }
+                // The copy is byte-identical, so it carries the same hvcC that
+                // trips Media3's HevcConfig. Patch it now, while the file is
+                // already hot, instead of on every later play.
+                withContext(Dispatchers.IO) { HevcSeiFix.patchLocalFile(video) }
                 val audio = if (item.audioPath.isNotBlank()) {
                     val file = File(directory, "audio.m4s")
                     withContext(Dispatchers.IO) {
