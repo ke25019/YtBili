@@ -87,6 +87,9 @@ interface MessageApi {
         @Query("time") time: Long? = null,
         @Query("reply_time") replyTime: Long? = null,
         @Query("ps") ps: Int = 20,
+        /** The web page sends both; some accounts get an empty list without. */
+        @Query("build") build: Int = 0,
+        @Query("mobi_app") mobiApp: String = "web",
     ): MsgEnvelope
 
     /** Mentions of me. */
@@ -96,6 +99,8 @@ interface MessageApi {
         @Query("time") time: Long? = null,
         @Query("at_time") atTime: Long? = null,
         @Query("ps") ps: Int = 20,
+        @Query("build") build: Int = 0,
+        @Query("mobi_app") mobiApp: String = "web",
     ): MsgEnvelope
 
     /** Likes received. */
@@ -105,6 +110,8 @@ interface MessageApi {
         @Query("time") time: Long? = null,
         @Query("like_time") likeTime: Long? = null,
         @Query("ps") ps: Int = 20,
+        @Query("build") build: Int = 0,
+        @Query("mobi_app") mobiApp: String = "web",
     ): MsgEnvelope
 
     /** System notifications. */

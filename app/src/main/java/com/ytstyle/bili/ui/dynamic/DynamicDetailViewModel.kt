@@ -6,12 +6,15 @@ import androidx.lifecycle.viewModelScope
 import com.ytstyle.bili.data.net.DynamicApi
 import com.ytstyle.bili.data.net.DynamicEntry
 import com.ytstyle.bili.data.net.Reply
+import com.ytstyle.bili.data.net.ReplyMember
 import com.ytstyle.bili.data.net.parseDynamicDetail
 import com.ytstyle.bili.data.repo.BiliRepository
 import com.ytstyle.bili.data.repo.Result
+import com.ytstyle.bili.data.session.SessionStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -57,6 +60,12 @@ data class DynamicDetailUiState(
 class DynamicDetailViewModel @Inject constructor(
     private val api: DynamicApi,
     private val repository: BiliRepository,
+    /**
+     * The signed-in profile. `x/v2/reply/add` answers with the new `rpid` and
+     * nothing else, so the row that is prepended would otherwise have no
+     * author and render as "匿名用户" even though the comment did post.
+     */
+    private val session: SessionStore,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -184,17 +193,32 @@ class DynamicDetailViewModel @Inject constructor(
                     oid = entry.commentOid,
                 )
             ) {
-                is Result.Ok -> _state.update { current ->
-                    val updated = current.entry?.copy(
-                        commentCount = current.entry.commentCount + 1,
+                is Result.Ok -> {
+                    // `reply/add` returns only `{rpid, rpid_str}` — no member
+                    // card. Fill the author in from the signed-in profile so
+                    // the new row reads as "me" instead of "匿名用户".
+                    val selfName = runCatching { session.unameFlow.first() }.getOrDefault("")
+                    val selfFace = runCatching { session.faceFlow.first() }.getOrDefault("")
+                    val selfMid = runCatching { session.midFlow.first() }.getOrDefault(0L)
+                    val posted = result.value.copy(
+                        member = result.value.member ?: ReplyMember(
+                            mid = selfMid.toString(),
+                            uname = selfName.ifBlank { "我" },
+                            avatar = selfFace,
+                        ),
                     )
-                    current.copy(
-                        entry = updated,
-                        comments = listOf(result.value) + current.comments,
-                        commentInput = "",
-                        isSendingComment = false,
-                        commentFeedback = "已发送",
-                    )
+                    _state.update { current ->
+                        val updated = current.entry?.copy(
+                            commentCount = current.entry.commentCount + 1,
+                        )
+                        current.copy(
+                            entry = updated,
+                            comments = listOf(posted) + current.comments,
+                            commentInput = "",
+                            isSendingComment = false,
+                            commentFeedback = "已发送",
+                        )
+                    }
                 }
 
                 is Result.Err -> _state.update {

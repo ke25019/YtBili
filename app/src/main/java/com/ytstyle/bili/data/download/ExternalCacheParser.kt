@@ -24,6 +24,8 @@ internal data class ExternalEntryMeta(
     val createdAt: Long,
     /** Quality directory name (`112`, `80`, …) used to find the right track. */
     val typeTag: String,
+    /** `page_data.duration`, in milliseconds; 0 when absent. */
+    val durationMs: Long = 0,
 )
 
 /**
@@ -128,6 +130,13 @@ internal object ExternalCacheParser {
             videoLabel = listOf(quality, pageLabel).filter { it.isNotEmpty() }.joinToString(" · "),
             createdAt = createdAt(root, fallbackModified),
             typeTag = root.text("type_tag"),
+            // `page_data.duration` is milliseconds in the official cache; some
+            // older entries keep it as a plain number of seconds, so a small
+            // value is lifted to the same unit.
+            durationMs = run {
+                val raw = pageData?.number("duration") ?: root.number("duration") ?: 0L
+                if (raw in 1..100_000L) raw * 1000 else raw
+            },
         )
     }.getOrNull()
 
@@ -150,6 +159,7 @@ internal object ExternalCacheParser {
         audioBytes = audioBytes,
         state = DownloadState.DONE,
         createdAt = createdAt,
+        durationMs = durationMs,
         external = true,
         externalShell = shell,
     )

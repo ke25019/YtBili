@@ -43,6 +43,12 @@ import com.ytstyle.bili.data.net.ViewDetail
 import com.ytstyle.bili.data.net.WatchLaterData
 import com.ytstyle.bili.data.net.WbiSigner
 import com.ytstyle.bili.data.session.SessionStore
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -679,15 +685,63 @@ class BiliRepository @Inject constructor(
         }
 
     suspend fun favorite(aid: Long, addIds: List<Long>, delIds: List<Long>): Result<Unit> =
-        withCsrf { csrf ->
-            api.favorite(
-                rid = aid,
-                type = 2,
-                addMediaIds = addIds.joinToString(","),
-                delMediaIds = delIds.joinToString(","),
-                csrf = csrf,
-            ).toAckResult()
+        favoriteResource(aid, type = 2, addIds = addIds, delIds = delIds)
+
+    /**
+     * 收藏 / 取消收藏 a 番剧 episode.
+     *
+     * The favourite unit of a PGC episode is the episode itself, addressed by
+     * `ep_id` with `type = 24` (番剧/影视). Sending the episode's `aid` with
+     * `type = 2` — the UGC form — is not what the reference client does, so the
+     * request is made with the PGC pair.
+     */
+    suspend fun favoritePgc(epId: Long, addIds: List<Long>, delIds: List<Long>): Result<Unit> =
+        favoriteResource(epId, type = 24, addIds = addIds, delIds = delIds)
+
+    private suspend fun favoriteResource(
+        rid: Long,
+        type: Int,
+        addIds: List<Long>,
+        delIds: List<Long>,
+    ): Result<Unit> = withCsrf { csrf ->
+        api.favorite(
+            rid = rid,
+            type = type,
+            addMediaIds = addIds.joinToString(","),
+            delMediaIds = delIds.joinToString(","),
+            csrf = csrf,
+        ).toAckResult()
+    }
+
+    /** Like / coin / favourite state for one PGC episode. */
+    data class PgcInteraction(
+        val liked: Boolean = false,
+        val coins: Int = 0,
+        val favorited: Boolean = false,
+    )
+
+    suspend fun pgcEpisodeState(epId: Long): Result<PgcInteraction> = safe {
+        val response = api.pgcEpisodeCommunity(epId)
+        if (response.code != 0) {
+            Result.Err(response.message.ifBlank { "获取番剧互动状态失败 (${response.code})" })
+        } else {
+            val root = response.data as? JsonObject
+            Result.Ok(
+                PgcInteraction(
+                    liked = root.flagOrCount("like") > 0,
+                    coins = root.flagOrCount("coin_number").coerceIn(0, 2),
+                    favorited = root.flagOrCount("favorite") > 0,
+                ),
+            )
         }
+    }
+
+    /** Reads a field that may be `true`, `1`, `0` or a count. */
+    private fun JsonObject?.flagOrCount(key: String): Int {
+        val primitive = this?.get(key) as? JsonPrimitive ?: return 0
+        primitive.booleanOrNull?.let { return if (it) 1 else 0 }
+        return primitive.content.trim().toIntOrNull() ?: 0
+    }
 
     /**
      * Posts a comment, or a reply when [root]/[parent] are given.
@@ -931,6 +985,62 @@ class BiliRepository @Inject constructor(
             is Result.Ok -> Result.Ok(r.value.favoured)
             is Result.Err -> r
         }
+    }
+
+    /**
+     * The account's own 弹幕屏蔽词 list.
+     *
+     * `x/dm/filter/user` has answered with `data.list` as an array of strings,
+     * and older clients also saw `{filter, type}` objects, so both are read. A
+     * list that is empty is a valid answer, not an error.
+     */
+    suspend fun danmakuFilterWords(): Result<List<String>> = safe {
+        val response = api.danmakuFilterWords()
+        if (response.code != 0) {
+            Result.Err(
+                response.message.ifBlank { "获取屏蔽词失败 (code=${response.code})" },
+            )
+        } else {
+            Result.Ok(parseFilterWords(response.data))
+        }
+    }
+
+    /**
+     * Pulls the words out of whatever shape `data` arrived in.
+     *
+     * `x/dm/filter/user` answers `data.rule: [{type, filter, …}]` where type is
+     * 0 关键词, 1 正则, 2 用户 UID. The first two map to a plain word and `/…/`
+     * respectively; UID rules are skipped because a danmaku segment only carries
+     * `midHash`, not the uid. An older `data.list`/`data.rules` of strings is
+     * still accepted.
+     */
+    private fun parseFilterWords(data: JsonElement?): List<String> {
+        val root = data as? JsonObject ?: return emptyList()
+        val rules = root["rule"] as? JsonArray
+        if (rules != null) {
+            return rules.mapNotNull { element ->
+                val rule = element as? JsonObject ?: return@mapNotNull null
+                val filter = (rule["filter"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                if (filter.isEmpty()) return@mapNotNull null
+                when ((rule["type"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0) {
+                    1 -> "/$filter/"
+                    2 -> null
+                    else -> filter
+                }
+            }.distinct()
+        }
+        val list = root["list"] as? JsonArray ?: root["rules"] as? JsonArray ?: return emptyList()
+        return list.mapNotNull { element ->
+            when (element) {
+                is JsonPrimitive -> element.contentOrNull
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                is JsonObject -> (
+                    element["filter"] as? JsonPrimitive
+                    )?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                else -> null
+            }
+        }.distinct()
     }
 
     // ---- 动态 (write side) ----

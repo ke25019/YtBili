@@ -51,7 +51,48 @@ data class DanmakuConfig(
     val types: Set<Int> = setOf(DanmakuMode.SCROLL, DanmakuMode.BOTTOM, DanmakuMode.TOP),
     /** Speed multiplier from long-press fast-forward. */
     val speedMultiplier: Float = 1f,
+    /** 彩色: off hides every danmaku whose colour is not white. */
+    val showColor: Boolean = true,
+    /** 高级: off hides modes 7/8/9 (positioned/scripted comments). */
+    val showAdvanced: Boolean = true,
+    /**
+     * Blocked words, like Bilibili's own 屏蔽词 list.
+     *
+     * A word wrapped in slashes (`/ab+c/`) is a case-insensitive regular
+     * expression; anything else is a case-insensitive substring. An invalid
+     * expression is ignored instead of silencing every comment.
+     */
+    val blockedWords: List<String> = emptyList(),
 )
+
+/** True for the modes Bilibili classifies as 高级弹幕. */
+internal fun isAdvancedMode(mode: Int): Boolean = mode == 7 || mode == 8 || mode == 9
+
+/**
+ * Applies the type/colour/keyword filters once, before anything is measured or
+ * bucketed. Filtering inside the draw loop would re-run the keyword match for
+ * every visible comment on every frame.
+ */
+private fun visibleDanmaku(items: List<DanmakuItem>, config: DanmakuConfig): List<DanmakuItem> {
+    val rules = config.blockedWords.mapNotNull(::compileWordRule)
+    return items.filter { item ->
+        if (item.mode !in config.types) return@filter false
+        if (!config.showColor && (item.color and 0xFFFFFF) != 0xFFFFFF) return@filter false
+        if (!config.showAdvanced && isAdvancedMode(item.mode)) return@filter false
+        rules.none { it.containsMatchIn(item.text) }
+    }
+}
+
+private fun compileWordRule(raw: String): Regex? {
+    val word = raw.trim()
+    if (word.isEmpty()) return null
+    val pattern = if (word.length > 2 && word.startsWith("/") && word.endsWith("/")) {
+        word.substring(1, word.length - 1)
+    } else {
+        Regex.escape(word)
+    }
+    return runCatching { Regex(pattern, RegexOption.IGNORE_CASE) }.getOrNull()
+}
 
 /**
  * Renders danmaku over the video surface.
@@ -84,6 +125,19 @@ fun DanmakuOverlay(
 ) {
     if (!config.enabled || items.isEmpty() || config.types.isEmpty()) return
 
+    // Type/colour/keyword filtering happens once per config or list change, not
+    // once per comment per frame.
+    val visibleItems = remember(
+        items,
+        config.types,
+        config.showColor,
+        config.showAdvanced,
+        config.blockedWords,
+    ) {
+        visibleDanmaku(items, config)
+    }
+    if (visibleItems.isEmpty()) return
+
     val textMeasurer = rememberTextMeasurer()
 
     // One state write per frame is what re-runs the draw block.
@@ -94,9 +148,9 @@ fun DanmakuOverlay(
         }
     }
 
-    val buckets = remember(items) { bucketBySecond(items) }
-    val layouts = remember(items) { HashMap<DanmakuItem, TextLayoutResult>(items.size) }
-    val styleCache = remember(items) { HashMap<Int, TextStyle>(8) }
+    val buckets = remember(visibleItems) { bucketBySecond(visibleItems) }
+    val layouts = remember(visibleItems) { HashMap<DanmakuItem, TextLayoutResult>(visibleItems.size) }
+    val styleCache = remember(visibleItems) { HashMap<Int, TextStyle>(8) }
 
     Canvas(modifier = modifier.fillMaxSize()) {
         @Suppress("UNUSED_EXPRESSION") frameNanos

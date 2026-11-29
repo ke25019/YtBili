@@ -40,6 +40,15 @@ data class RelationListUiState(
     /** Feedback for a 取关 attempt. */
     val notice: String? = null,
     val noticeIsError: Boolean = false,
+    /**
+     * Text in the 搜索 box.
+     *
+     * The relation endpoints have no keyword parameter, so the filter runs on
+     * the rows already fetched; [searchLoading] drives the auto-paging that
+     * keeps fetching until the list ends or the page budget is spent.
+     */
+    val query: String = "",
+    val searchLoading: Boolean = false,
 )
 
 /**
@@ -60,17 +69,35 @@ class RelationListViewModel @Inject constructor(
 
     private var mid: Long = 0
 
+    /** How many extra pages the current search may pull in on its own. */
+    private var searchPages = 0
+
     /** Loads [tab] for [mid]; called from the screen's LaunchedEffect. */
     fun start(mid: Long, tab: RelationTab) {
         val sameTarget = this.mid == mid && _state.value.tab == tab && !_state.value.isLoading
         if (sameTarget) return
         this.mid = mid
+        searchPages = 0
         _state.value = RelationListUiState(tab = tab, isLoading = true)
         fetch(page = 1, append = false)
     }
 
+    /** Typing in the 搜索 box; starts pulling pages when the filter is active. */
+    fun onQueryChange(text: String) {
+        _state.update { it.copy(query = text) }
+        if (text.isNotBlank()) {
+            searchPages = 0
+            searchMore()
+        }
+    }
+
+    fun clearQuery() {
+        _state.update { it.copy(query = "", searchLoading = false) }
+    }
+
     fun selectTab(tab: RelationTab) {
         if (tab == _state.value.tab) return
+        searchPages = 0
         _state.update {
             it.copy(
                 tab = tab,
@@ -81,6 +108,7 @@ class RelationListViewModel @Inject constructor(
                 reachedEnd = false,
                 hidden = false,
                 error = null,
+                searchLoading = false,
             )
         }
         fetch(page = 1, append = false)
@@ -96,6 +124,31 @@ class RelationListViewModel @Inject constructor(
     fun retry() {
         _state.update { it.copy(isLoading = true, error = null) }
         fetch(page = 1, append = false)
+    }
+
+    /**
+     * Pulls one more page while a search is active.
+     *
+     * There is no server-side keyword search for these lists, so a filtered
+     * view can only be as complete as what has been fetched. Paging is bounded
+     * by [SEARCH_AUTO_PAGES] (200 people at 20 per page) — enough for the
+     * lists this screen can normally see, without hammering the endpoint for a
+     * 1000-entry own-account list.
+     */
+    private fun searchMore() {
+        val current = _state.value
+        if (current.query.isBlank() || current.reachedEnd || current.hidden) {
+            _state.update { it.copy(searchLoading = false) }
+            return
+        }
+        if (current.isLoading || current.isLoadingMore) return
+        if (searchPages >= SEARCH_AUTO_PAGES) {
+            _state.update { it.copy(searchLoading = false) }
+            return
+        }
+        searchPages++
+        _state.update { it.copy(searchLoading = true) }
+        loadMore()
     }
 
     private fun fetch(page: Int, append: Boolean) {
@@ -151,6 +204,7 @@ class RelationListViewModel @Inject constructor(
                             reachedEnd = incoming.size < RELATION_PAGE_REQUEST,
                         )
                     }
+                    if (_state.value.query.isNotBlank()) searchMore()
                 }
 
                 is Result.Err -> _state.update {
@@ -161,6 +215,7 @@ class RelationListViewModel @Inject constructor(
                         hidden = hidden,
                         error = if (hidden) null else result.message,
                         reachedEnd = true,
+                        searchLoading = false,
                     )
                 }
             }
@@ -216,5 +271,8 @@ class RelationListViewModel @Inject constructor(
 
         /** `x/relation/followings`: 用户已设置隐私，无法查看. */
         const val FOLLOWING_PRIVATE_CODE = 22115
+
+        /** Ten pages (200 people) is the cap a keyword search may fetch. */
+        const val SEARCH_AUTO_PAGES = 10
     }
 }

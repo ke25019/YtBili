@@ -57,6 +57,26 @@ enum class ReplySort(val mode: Int, val label: String) {
     New(2, "最新"),
 }
 
+/**
+ * One comment handed from the message centre to the player.
+ *
+ * A notification row knows the bvid and the reply it is about, but the route
+ * only carries the bvid — so the reply travels through this holder, the same way
+ * the dynamic reader hands its card over. [take] consumes it, which stops a
+ * comment from one notification from being shown on the next video opened.
+ */
+object PlayerCommentFocus {
+    var bvid: String = ""
+    var reply: Reply? = null
+
+    fun take(videoId: String): Reply? {
+        val handed = reply?.takeIf { bvid == videoId }
+        bvid = ""
+        reply = null
+        return handed
+    }
+}
+
 /** Quality tiers Bilibili exposes, in the order the picker shows them. */
 enum class Quality(val qn: Int, val label: String, val height: Int) {
     Q8K(127, "8K", 4320),
@@ -131,6 +151,20 @@ data class PlayerUiState(
     val notice: String? = null,
     /** Danmaku appearance, mirroring the settings store. */
     val danmakuConfig: DanmakuConfig = DanmakuConfig(),
+    /**
+     * 弹幕过滤 values the settings sheet edits.
+     *
+     * The raw local keyword text is kept here (not just the merged list in
+     * [danmakuConfig]) so the player's panel can show and edit it without a
+     * second trip to the settings page.
+     */
+    val danmakuShowColor: Boolean = true,
+    val danmakuShowAdvanced: Boolean = true,
+    val danmakuKeywordText: String = "",
+    val danmakuSyncedCount: Int = 0,
+    val danmakuSyncEnabled: Boolean = true,
+    val danmakuSyncing: Boolean = false,
+    val danmakuSyncMessage: String? = null,
     /** True once the video is in the watch-later list. */
     val isInWatchLater: Boolean = false,
     /**
@@ -193,6 +227,14 @@ data class PlayerUiState(
     val hasMoreReplies: Boolean = false,
     /** Total top-level comments, from the endpoint's `page.count`. */
     val replyTotalCount: Int = 0,
+    /**
+     * The comment the page was opened for, from 回复我的 / @我.
+     *
+     * Kept out of [replies]' server ordering: it is shown first and highlighted,
+     * because the message the user tapped may be on page 7 of the thread and
+     * scrolling to it through paging would take several requests.
+     */
+    val focusedReply: Reply? = null,
     /**
      * rpids the server returned in `top_replies`, i.e. the pinned comments.
      *
@@ -334,6 +376,12 @@ class PlayerViewModel @Inject constructor(
     private var lastReportedMs = 0L
 
     init {
+        // 回复我的 / @我 hand the exact comment over before navigating. It is
+        // consumed even when the bvid does not match, so a stale hand-off can
+        // never surface on the next unrelated video.
+        PlayerCommentFocus.take(videoId)?.let { reply ->
+            _state.update { it.copy(focusedReply = reply) }
+        }
         load()
         observeDanmakuSettings()
         observeAutoplay()
@@ -439,6 +487,55 @@ class PlayerViewModel @Inject constructor(
             settings.setDanmakuArea(1f)
             settings.setDanmakuSpeed(8f)
             settings.setDanmakuTypes(DEFAULT_DANMAKU_TYPES)
+            settings.setDanmakuShowColor(true)
+            settings.setDanmakuShowAdvanced(true)
+            settings.setDanmakuKeywords("")
+        }
+    }
+
+    fun toggleDanmakuShowColor() {
+        val next = !_state.value.danmakuShowColor
+        viewModelScope.launch { settings.setDanmakuShowColor(next) }
+    }
+
+    fun toggleDanmakuShowAdvanced() {
+        val next = !_state.value.danmakuShowAdvanced
+        viewModelScope.launch { settings.setDanmakuShowAdvanced(next) }
+    }
+
+    fun setDanmakuKeywords(text: String) {
+        viewModelScope.launch { settings.setDanmakuKeywords(text) }
+    }
+
+    fun setDanmakuSyncEnabled(enabled: Boolean) {
+        viewModelScope.launch { settings.setDanmakuSyncEnabled(enabled) }
+    }
+
+    /** Pulls the account's 屏蔽词 list; the player shows the outcome inline. */
+    fun syncDanmakuFilter() {
+        if (_state.value.danmakuSyncing) return
+        viewModelScope.launch {
+            _state.update { it.copy(danmakuSyncing = true, danmakuSyncMessage = null) }
+            when (val result = repository.danmakuFilterWords()) {
+                is Result.Ok -> {
+                    val words = result.value
+                    settings.setDanmakuSyncedKeywords(words.joinToString("\n"))
+                    _state.update {
+                        it.copy(
+                            danmakuSyncing = false,
+                            danmakuSyncMessage = if (words.isEmpty()) {
+                                "B站账号里没有屏蔽词"
+                            } else {
+                                "已同步 ${words.size} 个屏蔽词"
+                            },
+                        )
+                    }
+                }
+
+                is Result.Err -> _state.update {
+                    it.copy(danmakuSyncing = false, danmakuSyncMessage = result.message)
+                }
+            }
         }
     }
 
@@ -465,13 +562,65 @@ class PlayerViewModel @Inject constructor(
             )
         }
 
+        // The keyword list is the union of the local 屏蔽词 and the account's
+        // synced list, exactly like Bilibili's own filter, which keeps both.
+        val filter = combine(
+            settings.danmakuShowColor,
+            settings.danmakuShowAdvanced,
+            settings.danmakuKeywords,
+            settings.danmakuSyncedKeywords,
+            settings.danmakuSyncEnabled,
+        ) { color, advanced, local, synced, useSynced ->
+            DanmakuFilterValues(
+                showColor = color,
+                showAdvanced = advanced,
+                localText = local,
+                syncedText = if (useSynced) synced else "",
+                syncEnabled = useSynced,
+            )
+        }
+
+        val styled = combine(appearance, filter) { base, values ->
+            base.copy(
+                showColor = values.showColor,
+                showAdvanced = values.showAdvanced,
+                blockedWords = values.blockedWords(),
+            )
+        }
+
         viewModelScope.launch {
-            combine(settings.danmakuEnabled, appearance) { enabled, base ->
-                base.copy(enabled = enabled)
-            }.collect { config ->
-                _state.update { it.copy(danmakuConfig = config, danmakuEnabled = config.enabled) }
+            combine(settings.danmakuEnabled, styled, filter) { enabled, base, values ->
+                Triple(enabled, base, values)
+            }.collect { (enabled, base, values) ->
+                _state.update {
+                    it.copy(
+                        danmakuConfig = base.copy(enabled = enabled),
+                        danmakuEnabled = enabled,
+                        danmakuShowColor = values.showColor,
+                        danmakuShowAdvanced = values.showAdvanced,
+                        danmakuKeywordText = values.localText,
+                        danmakuSyncedCount = values.syncedCount(),
+                        danmakuSyncEnabled = values.syncEnabled,
+                    )
+                }
             }
         }
+    }
+
+    /** Raw values behind the 弹幕过滤 controls. */
+    private data class DanmakuFilterValues(
+        val showColor: Boolean,
+        val showAdvanced: Boolean,
+        val localText: String,
+        val syncedText: String,
+        val syncEnabled: Boolean,
+    ) {
+        fun blockedWords(): List<String> =
+            (localText.lines() + syncedText.lines())
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+
+        fun syncedCount(): Int = syncedText.lines().count { it.isNotBlank() }
     }
 
     /**
@@ -757,17 +906,45 @@ class PlayerViewModel @Inject constructor(
      * wrong zero and could offer a third coin.
      */
     private suspend fun syncPgcInteractionState(episode: PgcEpisode) = coroutineScope {
+        // `pgc/season/episode/community` answers all three states at once, which
+        // is also the only endpoint that reports the episode's favourite flag.
+        when (val state = repository.pgcEpisodeState(episode.playId)) {
+            is Result.Ok -> {
+                _state.update { current ->
+                    current.copy(
+                        isLiked = state.value.liked || current.isLiked,
+                        coinsGiven = state.value.coins,
+                        isFavorited = state.value.favorited,
+                    )
+                }
+                return@coroutineScope
+            }
+
+            is Result.Err -> AppLog.w(
+                "player",
+                "episode community unavailable, falling back to archive reads",
+            )
+        }
+
         val bvid = episode.bvid.takeIf { it.startsWith("BV") } ?: return@coroutineScope
         val liked = async { repository.hasLiked(bvid) }
         val coins = async { repository.coinsGiven(bvid) }
+        val faved = async {
+            if (episode.aid > 0) repository.isFavourited(episode.aid) else null
+        }
 
         val likeValue = liked.await()
         val coinValue = coins.await()
+        val favValue = faved.await()
 
         _state.update { current ->
             current.copy(
                 isLiked = (likeValue as? Result.Ok)?.value ?: current.isLiked,
                 coinsGiven = (coinValue as? Result.Ok)?.value ?: current.coinsGiven,
+                // Intentional: archive favourite and PGC favourite are different
+                // resources, so this read is only a hint, never an override of a
+                // value that already came from the episode endpoint.
+                isFavorited = (favValue as? Result.Ok)?.value ?: current.isFavorited,
             )
         }
     }
@@ -1044,12 +1221,21 @@ class PlayerViewModel @Inject constructor(
             } else {
                 incoming
             }
+            // The message's own comment is pinned to the top when the server
+            // page does not contain it, so "在评论区快速找到" does not depend on
+            // which page the thread happens to be on.
+            val focused = current.focusedReply
+            val withFocus = if (focused != null && merged.none { it.rpid == focused.rpid }) {
+                listOf(focused) + merged
+            } else {
+                merged
+            }
             val added = merged.size - current.replies.size
             val total = data.page?.count ?: merged.size
             val cursor = data.cursor
             val nextOffset = cursor?.paginationReply?.nextOffset.orEmpty()
             current.copy(
-                replies = merged,
+                replies = withFocus,
                 replyTotalCount = total,
                 // Only the first page carries `top_replies`.
                 topReplyIds = if (append) {
@@ -1647,8 +1833,11 @@ class PlayerViewModel @Inject constructor(
      * delta so the counter moves with the icon.
      */
     fun toggleFavouriteIn(folderId: Long) {
-        val aid = _state.value.detail?.aid ?: return
         val current = _state.value
+        // A 番剧 episode is favourited as the episode (ep_id + type 24), not as
+        // its underlying archive; the two are separate resources server-side.
+        val rid = if (current.isPgc) current.currentEpId else current.detail?.aid ?: return
+        if (rid <= 0) return
         val removing = current.isFavorited && folderId in current.favFolderIds
 
         _state.update {
@@ -1665,10 +1854,16 @@ class PlayerViewModel @Inject constructor(
         }
 
         viewModelScope.launch {
-            val result = if (removing) {
-                repository.favorite(aid, addIds = emptyList(), delIds = listOf(folderId))
+            val result = if (current.isPgc) {
+                repository.favoritePgc(
+                    rid,
+                    addIds = if (removing) emptyList() else listOf(folderId),
+                    delIds = if (removing) listOf(folderId) else emptyList(),
+                )
+            } else if (removing) {
+                repository.favorite(rid, addIds = emptyList(), delIds = listOf(folderId))
             } else {
-                repository.favorite(aid, addIds = listOf(folderId), delIds = emptyList())
+                repository.favorite(rid, addIds = listOf(folderId), delIds = emptyList())
             }
             if (result is Result.Err) {
                 _state.update {

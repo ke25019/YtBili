@@ -75,6 +75,8 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.ytstyle.bili.data.download.DownloadItem
+import com.ytstyle.bili.data.download.looksIncomplete
+import com.ytstyle.bili.data.log.AppLog
 import com.ytstyle.bili.data.extcache.ShizukuDataSource
 import com.ytstyle.bili.data.extcache.ShizukuShell
 import com.ytstyle.bili.ui.components.CompactSlider
@@ -261,7 +263,13 @@ private fun OfflinePlayerContent(
                         .mapNotNull { it.message }
                         .firstOrNull { it.isNotBlank() }
                     playbackError = "无法读取缓存（${error.errorCodeName}）" +
-                        (detail?.let { "：$it" } ?: "")
+                        (detail?.let { "：$it" } ?: "") +
+                        if (item.looksIncomplete) {
+                            "。缓存文件可能没有下载完整" +
+                                "（${formatBytes(item.videoBytes)} / ${formatTime(item.durationMs)}）"
+                        } else {
+                            ""
+                        }
                 }
             }
         }
@@ -284,18 +292,36 @@ private fun OfflinePlayerContent(
                 return@LaunchedEffect
             }
             playbackError = null
-            // Pre-flight: open the descriptor and read a few bytes before handing
-            // the path to ExoPlayer. If the user service is stale or the path is
-            // gone, this reports the real cause instead of a generic IO error.
-            val probe = runCatching {
+            // Pre-flight: open the descriptor and read the first box header
+            // before handing the path to ExoPlayer. A stale user service or a
+            // missing path reports the real cause instead of a generic IO
+            // error, and a file that does not start like an MP4 is reported as
+            // an incomplete download rather than as a decoder bug.
+            val header = ByteArray(16)
+            val read = runCatching {
                 service.openAt(item.videoPath, 0).use { descriptor ->
-                    FileInputStream(descriptor.fileDescriptor).use { it.read(ByteArray(16)) }
+                    FileInputStream(descriptor.fileDescriptor).use { stream -> stream.read(header) }
+                }
+            }.getOrElse { error ->
+                playbackError = "无法读取缓存：" + (error.message ?: "未知错误")
+                return@LaunchedEffect
+            }
+            if (read >= 8) {
+                val box = String(header, 4, 4, Charsets.US_ASCII)
+                if (box !in MP4_TOP_LEVEL_BOXES) {
+                    val hex = header.take(read).joinToString(" ") { "%02X".format(it) }
+                    playbackError = "缓存文件不是有效的 MP4（开头 $hex）。" +
+                        "B 站的缓存可能还没下载完，或文件已经损坏；" +
+                        "可以回到官方客户端确认该视频的下载状态。"
+                    return@LaunchedEffect
                 }
             }
-            if (probe.isFailure) {
-                playbackError = "无法读取缓存：" +
-                    (probe.exceptionOrNull()?.message ?: "未知错误")
-                return@LaunchedEffect
+            if (item.looksIncomplete) {
+                AppLog.w(
+                    "download",
+                    "external cache looks incomplete: bytes=${item.videoBytes} " +
+                        "durationMs=${item.durationMs}",
+                )
             }
             videoSource = ProgressiveMediaSource.Factory(
                 ShizukuDataSource.Factory(shizuku, item.videoPath),
@@ -627,6 +653,9 @@ private fun OfflinePlayerContent(
                     text = (
                         listOf(item.videoLabel, item.audioLabel) +
                             listOf(formatBytes(item.totalBytes)) +
+                            listOfNotNull(
+                                formatTime(item.durationMs).takeIf { item.durationMs > 0 },
+                            ) +
                             listOfNotNull("Shizuku 直读".takeIf { item.externalShell })
                         )
                         .filter { it.isNotEmpty() }
@@ -634,6 +663,16 @@ private fun OfflinePlayerContent(
                     style = MaterialTheme.typography.labelMedium,
                     color = AppTheme.colors.onBackgroundSecondary,
                 )
+                if (item.looksIncomplete) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "缓存文件只有 ${formatBytes(item.videoBytes)}，时长却是 " +
+                            "${formatTime(item.durationMs)}，很可能没有下载完整。" +
+                            "请回到 B 站客户端确认该视频的下载状态。",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = YtColors.Red,
+                    )
+                }
             }
 
             // Portrait: the rest of the cache, so watching one does not mean
@@ -709,3 +748,14 @@ private fun formatTime(ms: Long): String {
         String.format(Locale.US, "%d:%02d", minutes, seconds)
     }
 }
+
+/**
+ * Box types an MP4 may open with.
+ *
+ * An Android Bilibili cache is a plain fragmented MP4; unlike the PC client it
+ * needs no 9-byte header stripped. A first box outside this set therefore means
+ * the file is not a usable track — in practice, a download that stopped early.
+ */
+private val MP4_TOP_LEVEL_BOXES = setOf(
+    "ftyp", "styp", "moov", "moof", "sidx", "free", "skip", "wide", "mdat", "pdin", "meta",
+)

@@ -111,6 +111,8 @@ fun SpaceScreen(
     onSeasonClick: (Long) -> Unit = {},
     /** Opens one 图文动态 in the full reader. */
     onOpenDetail: (DynamicEntry) -> Unit = {},
+    /** Opens a 私信 conversation with this user; hidden on one's own space. */
+    onMessage: (Long, String) -> Unit = { _, _ -> },
     viewModel: SpaceViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -156,6 +158,7 @@ fun SpaceScreen(
                 onOpenRelation = onOpenRelation,
                 onSeasonClick = onSeasonClick,
                 onOpenDetail = onOpenDetail,
+                onMessage = onMessage,
             )
 
             state.isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -254,6 +257,7 @@ private fun SpaceBody(
     onOpenRelation: (Long, RelationTab) -> Unit,
     onSeasonClick: (Long) -> Unit,
     onOpenDetail: (DynamicEntry) -> Unit,
+    onMessage: (Long, String) -> Unit,
 ) {
     val videoCount = state.videosTotal.takeIf { it > 0 } ?: state.videos.size
 
@@ -271,6 +275,7 @@ private fun SpaceBody(
                 onSelectTab = onSelectTab,
                 onEditProfile = onEditProfile,
                 onOpenRelation = onOpenRelation,
+                onMessage = onMessage,
             )
         }
 
@@ -428,6 +433,8 @@ private fun SpaceHeader(
     onEditProfile: () -> Unit,
     /** Opens 粉丝 / 关注 列表, from the two counters. */
     onOpenRelation: (Long, RelationTab) -> Unit,
+    /** Opens a 私信 conversation; absent on one's own space. */
+    onMessage: (Long, String) -> Unit,
 ) {
     val profile = state.profile ?: return
 
@@ -575,6 +582,15 @@ private fun SpaceHeader(
                     )
                 } else {
                     FollowButton(isFollowing = state.isFollowing, onClick = onToggleFollow)
+                    Spacer(Modifier.width(6.dp))
+                    // 发消息: Bilibili's own space page offers this next to
+                    // 关注, so a 私信 can start from here instead of going
+                    // through 消息 → 新建会话.
+                    MessageButton(
+                        onClick = {
+                            onMessage(state.mid, state.profile?.name.orEmpty())
+                        },
+                    )
                 }
             }
 
@@ -671,6 +687,33 @@ private fun FollowButton(isFollowing: Boolean, onClick: () -> Unit) {
         contentColor = if (isFollowing) AppTheme.colors.onBackground else Color.White,
         onClick = onClick,
     )
+}
+
+/**
+ * 发消息 pill.
+ *
+ * Outlined rather than filled so it reads as secondary next to 关注/已关注, and
+ * sized tighter than [ShapeLabel] — the counter row already holds three numbers
+ * and a follow button, and a full-width pill is what made this row overflow.
+ */
+@Composable
+private fun MessageButton(onClick: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .border(1.dp, AppTheme.colors.divider, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    ) {
+        Text(
+            text = "发消息",
+            color = AppTheme.colors.onBackground,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
 }
 
 /** Rounded pill used by the follow button and the 编辑资料 label. */

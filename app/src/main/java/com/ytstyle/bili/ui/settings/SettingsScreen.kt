@@ -147,6 +147,13 @@ fun SettingsScreen(
     val area by viewModel.danmakuArea.collectAsStateWithLifecycle()
     val speed by viewModel.danmakuSpeed.collectAsStateWithLifecycle()
     val types by viewModel.danmakuTypes.collectAsStateWithLifecycle()
+    val showColor by viewModel.danmakuShowColor.collectAsStateWithLifecycle()
+    val showAdvanced by viewModel.danmakuShowAdvanced.collectAsStateWithLifecycle()
+    val keywords by viewModel.danmakuKeywords.collectAsStateWithLifecycle()
+    val syncedKeywords by viewModel.danmakuSyncedKeywords.collectAsStateWithLifecycle()
+    val syncEnabled by viewModel.danmakuSyncEnabled.collectAsStateWithLifecycle()
+    val syncMessage by viewModel.danmakuSyncMessage.collectAsStateWithLifecycle()
+    val syncing by viewModel.danmakuSyncing.collectAsStateWithLifecycle()
     val homeGrid by viewModel.homeGrid.collectAsStateWithLifecycle()
     val defaultQuality by viewModel.defaultQuality.collectAsStateWithLifecycle()
     val audioPreference by viewModel.audioPreference.collectAsStateWithLifecycle()
@@ -473,6 +480,20 @@ fun SettingsScreen(
                         onSpeed = viewModel::setDanmakuSpeed,
                         onToggleType = viewModel::toggleDanmakuType,
                         onReset = viewModel::resetDanmakuSettings,
+                        showColor = showColor,
+                        showAdvanced = showAdvanced,
+                        keywords = keywords,
+                        syncedCount = syncedKeywords.lines().count { it.isNotBlank() },
+                        syncEnabled = syncEnabled,
+                        syncing = syncing,
+                        syncMessage = syncMessage,
+                        onToggleColor = viewModel::toggleDanmakuShowColor,
+                        onToggleAdvanced = viewModel::toggleDanmakuShowAdvanced,
+                        onKeywords = viewModel::setDanmakuKeywords,
+                        onToggleSync = {
+                            viewModel.setDanmakuSyncEnabled(!syncEnabled)
+                        },
+                        onSync = viewModel::syncDanmakuFilter,
                     )
                 }
 

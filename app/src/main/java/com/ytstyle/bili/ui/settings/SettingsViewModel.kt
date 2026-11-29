@@ -7,6 +7,8 @@ import com.ytstyle.bili.data.download.ExternalCacheSync
 import com.ytstyle.bili.data.download.ExternalScan
 import com.ytstyle.bili.data.extcache.ShizukuShell
 import com.ytstyle.bili.data.extcache.ShizukuState
+import com.ytstyle.bili.data.repo.BiliRepository
+import com.ytstyle.bili.data.repo.Result
 import com.ytstyle.bili.data.settings.ExternalCacheMode
 import com.ytstyle.bili.data.session.AccountStore
 import com.ytstyle.bili.data.session.SavedAccount
@@ -50,6 +52,8 @@ class SettingsViewModel @Inject constructor(
     private val externalCacheAccess: ExternalCache,
     private val externalSync: ExternalCacheSync,
     private val shizuku: ShizukuShell,
+    /** Used only to pull the account's 弹幕屏蔽词 list. */
+    private val repository: BiliRepository,
 ) : ViewModel() {
 
     /**
@@ -82,6 +86,30 @@ class SettingsViewModel @Inject constructor(
 
     val danmakuTypes: StateFlow<Set<Int>> = settings.danmakuTypes
         .stateIn(viewModelScope, SharingStarted.Eagerly, setOf(1, 4, 5))
+
+    val danmakuShowColor: StateFlow<Boolean> = settings.danmakuShowColor
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    val danmakuShowAdvanced: StateFlow<Boolean> = settings.danmakuShowAdvanced
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    /** Newline-separated words typed by the user. */
+    val danmakuKeywords: StateFlow<String> = settings.danmakuKeywords
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+
+    /** The account's filter list as last synced. */
+    val danmakuSyncedKeywords: StateFlow<String> = settings.danmakuSyncedKeywords
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+
+    val danmakuSyncEnabled: StateFlow<Boolean> = settings.danmakuSyncEnabled
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    /** Feedback for 同步B站屏蔽词, shown under the button. */
+    private val _danmakuSyncMessage = MutableStateFlow<String?>(null)
+    val danmakuSyncMessage: StateFlow<String?> = _danmakuSyncMessage.asStateFlow()
+
+    private val _danmakuSyncing = MutableStateFlow(false)
+    val danmakuSyncing: StateFlow<Boolean> = _danmakuSyncing.asStateFlow()
 
     // ---- 应用内更新 ----
 
@@ -271,6 +299,47 @@ class SettingsViewModel @Inject constructor(
         launch { settings.setDanmakuTypes(next) }
     }
 
+    fun toggleDanmakuShowColor() = launch {
+        settings.setDanmakuShowColor(!danmakuShowColor.value)
+    }
+
+    fun toggleDanmakuShowAdvanced() = launch {
+        settings.setDanmakuShowAdvanced(!danmakuShowAdvanced.value)
+    }
+
+    fun setDanmakuKeywords(text: String) = launch { settings.setDanmakuKeywords(text) }
+
+    fun setDanmakuSyncEnabled(enabled: Boolean) = launch {
+        settings.setDanmakuSyncEnabled(enabled)
+    }
+
+    /**
+     * Pulls the account's 弹幕屏蔽词 list and stores it separately from the local
+     * list, so signing out or turning sync off never destroys words the user
+     * typed here. The two are unioned by the player.
+     */
+    fun syncDanmakuFilter() {
+        if (_danmakuSyncing.value) return
+        viewModelScope.launch {
+            _danmakuSyncing.value = true
+            _danmakuSyncMessage.value = null
+            when (val result = repository.danmakuFilterWords()) {
+                is Result.Ok -> {
+                    val words = result.value
+                    settings.setDanmakuSyncedKeywords(words.joinToString("\n"))
+                    _danmakuSyncMessage.value = if (words.isEmpty()) {
+                        "B站账号里没有屏蔽词"
+                    } else {
+                        "已同步 ${words.size} 个屏蔽词"
+                    }
+                }
+
+                is Result.Err -> _danmakuSyncMessage.value = result.message
+            }
+            _danmakuSyncing.value = false
+        }
+    }
+
     /** 重置弹幕设置: back to the documented defaults, in one pass. */
     fun resetDanmakuSettings() = launch {
         settings.setDanmakuScale(1f)
@@ -280,6 +349,9 @@ class SettingsViewModel @Inject constructor(
         settings.setDanmakuTypes(
             setOf(DanmakuMode.SCROLL, DanmakuMode.BOTTOM, DanmakuMode.TOP),
         )
+        settings.setDanmakuShowColor(true)
+        settings.setDanmakuShowAdvanced(true)
+        settings.setDanmakuKeywords("")
     }
 
     fun setHomeGrid(enabled: Boolean) = launch { settings.setHomeGrid(enabled) }

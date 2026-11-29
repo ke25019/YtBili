@@ -52,6 +52,14 @@ data class DownloadItem(
     val audioPath: String = "",
     val videoBytes: Long = 0,
     val audioBytes: Long = 0,
+    /**
+     * Runtime of the video in milliseconds, when the source knew it.
+     *
+     * Used to tell an incomplete external cache from a real one: 1080P cannot
+     * be 43 kbps, so a 26-minute entry that is 8 MB was never fully written and
+     * should say so instead of failing inside the decoder.
+     */
+    val durationMs: Long = 0,
     /** One of [DownloadState]; stored as the literal Chinese label. */
     val state: String = DownloadState.DONE,
     /** Last reported 0..1 fraction; only persisted at start and finish. */
@@ -79,3 +87,20 @@ data class DownloadItem(
     /** Combined on-disk size, used by the manager screen. */
     val totalBytes: Long get() = videoBytes + audioBytes
 }
+
+/**
+ * True when the video track is far too small for its runtime to be a real
+ * encode.
+ *
+ * The observed case was an 8.5 MB `video.m4s` for a 26-minute 1080P+ episode —
+ * about 43 kbps, which no 1080P stream uses. Android's cache is not encrypted,
+ * so a file like that is a download that never finished (or a copy that was
+ * truncated), and saying so is more useful than letting the decoder fail with
+ * `ERROR_CODE_PARSING_CONTAINER_MALFORMED`.
+ */
+val DownloadItem.looksIncomplete: Boolean
+    get() {
+        if (durationMs < 60_000 || videoBytes <= 0) return false
+        val bitsPerSecond = videoBytes * 8 * 1000 / durationMs
+        return bitsPerSecond < 60_000
+    }

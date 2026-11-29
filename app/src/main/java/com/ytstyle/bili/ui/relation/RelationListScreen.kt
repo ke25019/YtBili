@@ -18,14 +18,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,8 +63,28 @@ fun RelationListScreen(
 
     LaunchedEffect(mid, initialTab) { viewModel.start(mid, initialTab) }
 
+    val visible = remember(state.items, state.query) {
+        val query = state.query.trim()
+        if (query.isEmpty()) {
+            state.items
+        } else {
+            state.items.filter { user ->
+                user.uname.contains(query, ignoreCase = true) ||
+                    user.sign.contains(query, ignoreCase = true) ||
+                    user.mid.toString() == query
+            }
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize().background(AppTheme.colors.background)) {
         SimpleTopBar(title = title, onBack = onBack)
+
+        SearchField(
+            query = state.query,
+            searching = state.searchLoading,
+            onQueryChange = viewModel::onQueryChange,
+            onClear = viewModel::clearQuery,
+        )
 
         TabStrip(selected = state.tab, onSelect = viewModel::selectTab)
 
@@ -95,6 +119,32 @@ fun RelationListScreen(
                 if (state.tab == RelationTab.Fans) "还没有粉丝" else "还没有关注",
             )
 
+            visible.isEmpty() -> Column(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = "没有找到匹配「${state.query.trim()}」的用户",
+                    color = AppTheme.colors.onBackgroundSecondary,
+                    fontSize = 14.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                if (state.searchLoading || !state.reachedEnd) {
+                    CircularProgressIndicator(
+                        color = YtColors.Red,
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = if (state.searchLoading) "正在继续加载…" else "继续滑动加载更多",
+                        color = AppTheme.colors.onBackgroundSecondary,
+                        fontSize = 11.sp,
+                    )
+                }
+            }
+
             else -> LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 24.dp),
@@ -102,7 +152,11 @@ fun RelationListScreen(
                 if (state.total > 0) {
                     item {
                         Text(
-                            text = "共 ${formatCount(state.total)} 人",
+                            text = if (state.query.isBlank()) {
+                                "共 ${formatCount(state.total)} 人"
+                            } else {
+                                "找到 ${visible.size} 人（已检索 ${state.items.size} 人）"
+                            },
                             color = AppTheme.colors.onBackgroundSecondary,
                             fontSize = 11.sp,
                             modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 2.dp),
@@ -110,7 +164,7 @@ fun RelationListScreen(
                     }
                 }
 
-                items(state.items, key = { it.mid }) { user ->
+                items(visible, key = { it.mid }) { user ->
                     UserRow(
                         user = user,
                         // 取关 only makes sense in the 关注 tab, and only for
@@ -152,6 +206,68 @@ private fun CenteredHint(text: String) {
             fontSize = 14.sp,
             modifier = Modifier.padding(horizontal = 32.dp),
         )
+    }
+}
+
+/**
+ * 搜索框 for the two relation lists.
+ *
+ * The endpoints take no keyword, so this filters what has been fetched; typing
+ * also asks the view model to keep paging until the list ends or its page
+ * budget is spent, which is what makes a name in page 4 findable.
+ */
+@Composable
+private fun SearchField(
+    query: String,
+    searching: Boolean,
+    onQueryChange: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(AppTheme.colors.chipBackground)
+            .padding(start = 12.dp, end = 8.dp, top = 9.dp, bottom = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text = "搜索", color = AppTheme.colors.onBackgroundSecondary, fontSize = 12.sp)
+        Spacer(Modifier.width(8.dp))
+        Box(modifier = Modifier.weight(1f)) {
+            if (query.isEmpty()) {
+                Text(
+                    text = "昵称或 UID",
+                    color = AppTheme.colors.onBackgroundSecondary,
+                    fontSize = 13.sp,
+                )
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = TextStyle(color = AppTheme.colors.onBackground, fontSize = 13.sp),
+                cursorBrush = SolidColor(YtColors.Red),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (searching) {
+            CircularProgressIndicator(
+                color = YtColors.Red,
+                modifier = Modifier.size(14.dp),
+                strokeWidth = 2.dp,
+            )
+        } else if (query.isNotEmpty()) {
+            Text(
+                text = "×",
+                color = AppTheme.colors.onBackgroundSecondary,
+                fontSize = 18.sp,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onClear)
+                    .padding(horizontal = 6.dp),
+            )
+        }
     }
 }
 

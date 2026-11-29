@@ -9,16 +9,29 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,6 +70,18 @@ fun DanmakuSettingsPanel(
     onReset: () -> Unit,
     modifier: Modifier = Modifier,
     onDark: Boolean = false,
+    showColor: Boolean = true,
+    showAdvanced: Boolean = true,
+    keywords: String = "",
+    syncedCount: Int = 0,
+    syncEnabled: Boolean = true,
+    syncing: Boolean = false,
+    syncMessage: String? = null,
+    onToggleColor: () -> Unit = {},
+    onToggleAdvanced: () -> Unit = {},
+    onKeywords: (String) -> Unit = {},
+    onToggleSync: () -> Unit = {},
+    onSync: () -> Unit = {},
 ) {
     val labelColor = if (onDark) Color.White else AppTheme.colors.onBackground
     val valueColor = if (onDark) Color(0xCCFFFFFF) else AppTheme.colors.onBackgroundSecondary
@@ -155,6 +180,101 @@ fun DanmakuSettingsPanel(
                 selected = DanmakuMode.BOTTOM in types,
                 onDark = onDark,
                 onClick = { onToggleType(DanmakuMode.BOTTOM) },
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TypeChip(
+                label = "彩色",
+                selected = showColor,
+                onDark = onDark,
+                onClick = onToggleColor,
+            )
+            TypeChip(
+                label = "高级",
+                selected = showAdvanced,
+                onDark = onDark,
+                onClick = onToggleAdvanced,
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Box(Modifier.fillMaxWidth().height(0.5.dp).background(dividerColor))
+        Spacer(Modifier.height(10.dp))
+
+        // 屏蔽词. One word per line; `/…/` is a regular expression — the same
+        // two forms Bilibili's own 屏蔽词 accepts.
+        Text(text = "弹幕屏蔽词", color = labelColor, fontSize = 13.sp)
+        Spacer(Modifier.height(6.dp))
+        // Typed locally and committed after a pause: writing DataStore on every
+        // keystroke redrew the filter (and the whole player state) per character.
+        var draft by remember(keywords) { mutableStateOf(keywords) }
+        LaunchedEffect(draft) {
+            kotlinx.coroutines.delay(400)
+            if (draft != keywords) onKeywords(draft)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (onDark) Color(0x22FFFFFF) else AppTheme.colors.chipBackground)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+        ) {
+            if (draft.isEmpty()) {
+                Text(
+                    text = "一行一个词；/…/ 表示正则",
+                    color = if (onDark) Color(0x66FFFFFF) else AppTheme.colors.onBackgroundSecondary,
+                    fontSize = 12.sp,
+                )
+            }
+            BasicTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                textStyle = TextStyle(
+                    color = if (onDark) Color.White else AppTheme.colors.onBackground,
+                    fontSize = 12.sp,
+                ),
+                cursorBrush = SolidColor(YtColors.Red),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = if (syncedCount > 0) "同步B站屏蔽词（$syncedCount）" else "同步B站屏蔽词",
+                color = if (onDark) Color(0xCCFFFFFF) else YtColors.Red,
+                fontSize = 12.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(enabled = !syncing, onClick = onSync)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+            )
+            Spacer(Modifier.weight(1f))
+            if (syncing) {
+                CircularProgressIndicator(
+                    color = YtColors.Red,
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                )
+            } else {
+                Switch(
+                    checked = syncEnabled,
+                    onCheckedChange = { onToggleSync() },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = YtColors.Red,
+                        uncheckedThumbColor = Color.White,
+                        uncheckedTrackColor = labelColor.copy(alpha = 0.25f),
+                    ),
+                )
+            }
+        }
+        syncMessage?.let { message ->
+            Text(
+                text = message,
+                color = if (onDark) Color(0xCCFFFFFF) else AppTheme.colors.onBackgroundSecondary,
+                fontSize = 11.sp,
             )
         }
     }

@@ -46,6 +46,7 @@ import com.ytstyle.bili.ui.login.LoginScreen
 import com.ytstyle.bili.ui.messages.MessageCategoryScreen
 import com.ytstyle.bili.ui.messages.MessagesScreen
 import com.ytstyle.bili.ui.messages.SessionDetailScreen
+import com.ytstyle.bili.ui.messages.SessionPeerSelection
 import com.ytstyle.bili.ui.nav.Routes
 import com.ytstyle.bili.ui.nav.TopLevelDestination
 import com.ytstyle.bili.ui.nav.YtBottomBar
@@ -273,6 +274,15 @@ fun YtBiliRoot(
                     onOpenDetail = { entry ->
                         DynamicDetailSelection.entry = entry
                         navController.navigate(Routes.dynamicDetail(entry.id))
+                    },
+                    // 发消息 opens the same chat page the message centre uses.
+                    // Seeding the peer keeps the header from flashing a blank
+                    // name while the card request is in flight.
+                    onMessage = { mid, name ->
+                        SessionPeerSelection.talkerId = mid
+                        SessionPeerSelection.name = name
+                        SessionPeerSelection.face = ""
+                        navController.navigate(Routes.sessionDetail(mid, 1, name))
                     },
                 )
             }

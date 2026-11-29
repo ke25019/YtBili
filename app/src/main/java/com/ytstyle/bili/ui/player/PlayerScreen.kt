@@ -48,12 +48,14 @@ import androidx.compose.material.icons.filled.Forward5
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay5
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -364,6 +366,16 @@ fun PlayerScreen(
     /** The landscape 选集 panel; only meaningful for a season. */
     var landscapeEpisodes by remember { mutableStateOf(false) }
 
+    // 回复我的 / @我 open the player with one comment to show. Switching to the
+    // comment section (and opening the landscape panel when rotated) is what
+    // makes the row visible instead of leaving the user on 简介.
+    LaunchedEffect(state.focusedReply?.rpid) {
+        if (state.focusedReply != null) {
+            tab = PlayerTab.Comments
+            if (landscape) landscapeComments = true
+        }
+    }
+
     // Leaving landscape always unlocks, and closes the side panel: neither
     // belongs to the portrait layout.
     LaunchedEffect(isFullscreen) {
@@ -605,6 +617,8 @@ fun PlayerScreen(
             playbackSpeed = 1f,
             onToggleLock = {},
             onLike = {},
+            onCoin = {},
+            onFavorite = {},
             onWatchLater = {},
             onShare = {},
             onFollow = {},
@@ -721,6 +735,17 @@ fun PlayerScreen(
             onLike = {
                 onInteract()
                 viewModel.toggleLike()
+            },
+            onCoin = {
+                onInteract()
+                // Landscape has no coin-count picker: one coin plus the
+                // "also like" the official client offers after a video is
+                // watched is the least surprising default.
+                viewModel.addCoin(1, alsoLike = true)
+            },
+            onFavorite = {
+                onInteract()
+                viewModel.openFavouritePicker()
             },
             onWatchLater = {
                 onInteract()
@@ -910,6 +935,20 @@ fun PlayerScreen(
                                 onToggleType = viewModel::toggleDanmakuType,
                                 onReset = viewModel::resetDanmakuSettings,
                                 onDark = true,
+                                showColor = state.danmakuShowColor,
+                                showAdvanced = state.danmakuShowAdvanced,
+                                keywords = state.danmakuKeywordText,
+                                syncedCount = state.danmakuSyncedCount,
+                                syncEnabled = state.danmakuSyncEnabled,
+                                syncing = state.danmakuSyncing,
+                                syncMessage = state.danmakuSyncMessage,
+                                onToggleColor = viewModel::toggleDanmakuShowColor,
+                                onToggleAdvanced = viewModel::toggleDanmakuShowAdvanced,
+                                onKeywords = viewModel::setDanmakuKeywords,
+                                onToggleSync = {
+                                    viewModel.setDanmakuSyncEnabled(!state.danmakuSyncEnabled)
+                                },
+                                onSync = viewModel::syncDanmakuFilter,
                             )
                         }
                     }
@@ -1460,6 +1499,9 @@ private fun PlayerSurface(
     playbackSpeed: Float,
     onToggleLock: () -> Unit,
     onLike: () -> Unit,
+    /** 投币 / 收藏, offered in landscape as well as portrait. */
+    onCoin: () -> Unit,
+    onFavorite: () -> Unit,
     onWatchLater: () -> Unit,
     onShare: () -> Unit,
     onFollow: () -> Unit,
@@ -1691,6 +1733,8 @@ private fun PlayerSurface(
                 onSeek = onSeek,
                 onToggleLock = onToggleLock,
                 onLike = onLike,
+                onCoin = onCoin,
+                onFavorite = onFavorite,
                 onWatchLater = onWatchLater,
                 onShare = onShare,
                 onFollow = onFollow,
@@ -2238,6 +2282,9 @@ private fun LandscapeChrome(
     onSeek: (Long) -> Unit,
     onToggleLock: () -> Unit,
     onLike: () -> Unit,
+    /** 投币 / 收藏, offered in landscape as well as portrait. */
+    onCoin: () -> Unit,
+    onFavorite: () -> Unit,
     onWatchLater: () -> Unit,
     onShare: () -> Unit,
     onFollow: () -> Unit,
@@ -2324,6 +2371,28 @@ private fun LandscapeChrome(
                     onClick = {
                         onInteract()
                         onLike()
+                    },
+                )
+                // 投币 / 收藏: Bilibili's landscape bar carries the same three
+                // actions as the portrait row, and 番剧 uses them too.
+                ChromeIcon(
+                    icon = Icons.Filled.MonetizationOn,
+                    label = "投币",
+                    count = state.coinCount,
+                    tint = if (state.coinsGiven > 0) YtColors.CoinColor else Color.White,
+                    onClick = {
+                        onInteract()
+                        onCoin()
+                    },
+                )
+                ChromeIcon(
+                    icon = if (state.isFavorited) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                    label = "收藏",
+                    count = state.favCount,
+                    tint = if (state.isFavorited) YtColors.FavColor else Color.White,
+                    onClick = {
+                        onInteract()
+                        onFavorite()
                     },
                 )
                 ChromeIcon(
@@ -2739,7 +2808,12 @@ private fun SpeedChip(speed: Float, onSelect: (Float) -> Unit) {
                     text = {
                         Text(
                             text = speedLabel(option),
-                            color = if (option == speed) YtColors.Red else AppTheme.colors.onBackground,
+                            // The menu floats over the dark picture, so the
+                            // unselected colour must not come from the app
+                            // theme: in the light theme `onBackground` is
+                            // near-black on a near-black panel, which is why
+                            // only the red current item was legible.
+                            color = if (option == speed) YtColors.Red else Color.White,
                             fontSize = 13.sp,
                         )
                     },
@@ -2785,7 +2859,10 @@ private fun QualityChip(
                     text = {
                         Text(
                             text = quality.label,
-                            color = if (quality == current) YtColors.Red else AppTheme.colors.onBackground,
+                            // Same contrast rule as 倍速: white on the dark
+                            // landscape card. A theme colour made every option
+                            // but the red current one invisible.
+                            color = if (quality == current) YtColors.Red else Color.White,
                             fontSize = 13.sp,
                         )
                     },

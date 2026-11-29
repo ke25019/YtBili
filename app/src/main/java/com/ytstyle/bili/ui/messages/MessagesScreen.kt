@@ -52,6 +52,7 @@ import coil.compose.AsyncImage
 import com.ytstyle.bili.ui.components.relativeTime
 import com.ytstyle.bili.ui.components.toSecureUrl
 import com.ytstyle.bili.ui.history.SimpleTopBar
+import com.ytstyle.bili.ui.player.PlayerCommentFocus
 import com.ytstyle.bili.ui.theme.AppTheme
 import com.ytstyle.bili.ui.theme.YtColors
 
@@ -557,7 +558,16 @@ internal fun MessageRow(entry: MessageEntry, onOpenVideo: (String) -> Unit) {
     val rowModifier = if (bvid != null) {
         Modifier
             .fillMaxWidth()
-            .clickable { onOpenVideo(bvid) }
+            .clickable {
+                // 回复我的 / @我: hand the comment over so the player can put
+                // it at the top of its comment section instead of only opening
+                // the video.
+                entry.reply?.let { reply ->
+                    PlayerCommentFocus.bvid = bvid
+                    PlayerCommentFocus.reply = reply
+                }
+                onOpenVideo(bvid)
+            }
     } else {
         Modifier.fillMaxWidth()
     }
@@ -736,7 +746,8 @@ private fun MessageEntry.timeText(): String = when {
 private fun emptyHint(category: MessageCategory?): String = when (category) {
     MessageCategory.REPLY -> "这里会显示别人对你评论的回复"
     MessageCategory.AT -> "这里会显示有人 @ 你的消息"
-    MessageCategory.LIKE -> "这里会显示别人给你的点赞"
+    MessageCategory.LIKE -> "这里会显示别人给你的点赞" +
+        "（若 B 站消息设置里关闭了「收到的赞」提醒，这里会是空的）"
     MessageCategory.SYSTEM -> "这里会显示系统通知"
     null -> "还没有收到任何消息"
 }

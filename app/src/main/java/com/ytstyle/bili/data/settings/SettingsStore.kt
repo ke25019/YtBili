@@ -126,6 +126,17 @@ class SettingsStore @Inject constructor(
         val DANMAKU_SPEED = stringPreferencesKey("danmaku_speed")
         val DANMAKU_TYPES = stringPreferencesKey("danmaku_types")
 
+        // Danmaku filtering (v1.15+). 彩色/高级 are attributes rather than
+        // modes, and the blocked words are a plain newline-separated list —
+        // `/expr/` is read as a regular expression, everything else as a
+        // case-insensitive substring, matching how Bilibili's own filter reads.
+        val DANMAKU_SHOW_COLOR = booleanPreferencesKey("danmaku_show_color")
+        val DANMAKU_SHOW_ADVANCED = booleanPreferencesKey("danmaku_show_advanced")
+        val DANMAKU_KEYWORDS = stringPreferencesKey("danmaku_keywords")
+        /** Words pulled from the signed-in account's own filter list. */
+        val DANMAKU_SYNCED_KEYWORDS = stringPreferencesKey("danmaku_synced_keywords")
+        val DANMAKU_SYNC_ENABLED = booleanPreferencesKey("danmaku_sync_enabled")
+
         // Experimental.
         val HOME_GRID = booleanPreferencesKey("home_grid")
 
@@ -215,6 +226,46 @@ class SettingsStore @Inject constructor(
                 .mapNotNull { it.trim().toIntOrNull() }
                 .toSet()
         }
+
+    /** Whether coloured (non-white) danmaku are drawn. */
+    val danmakuShowColor: Flow<Boolean> =
+        context.settingsDataStore.data.map { it[Keys.DANMAKU_SHOW_COLOR] ?: true }
+
+    /** Whether 高级弹幕 (modes 7/8/9) are drawn. */
+    val danmakuShowAdvanced: Flow<Boolean> =
+        context.settingsDataStore.data.map { it[Keys.DANMAKU_SHOW_ADVANCED] ?: true }
+
+    /** Newline-separated blocked words; `/…/` is a regular expression. */
+    val danmakuKeywords: Flow<String> =
+        context.settingsDataStore.data.map { it[Keys.DANMAKU_KEYWORDS] ?: "" }
+
+    /** The account's own filter list, stored after a successful sync. */
+    val danmakuSyncedKeywords: Flow<String> =
+        context.settingsDataStore.data.map { it[Keys.DANMAKU_SYNCED_KEYWORDS] ?: "" }
+
+    /** Whether the synced list is applied on top of the local one. */
+    val danmakuSyncEnabled: Flow<Boolean> =
+        context.settingsDataStore.data.map { it[Keys.DANMAKU_SYNC_ENABLED] ?: true }
+
+    suspend fun setDanmakuShowColor(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.DANMAKU_SHOW_COLOR] = enabled }
+    }
+
+    suspend fun setDanmakuShowAdvanced(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.DANMAKU_SHOW_ADVANCED] = enabled }
+    }
+
+    suspend fun setDanmakuKeywords(text: String) {
+        context.settingsDataStore.edit { it[Keys.DANMAKU_KEYWORDS] = text }
+    }
+
+    suspend fun setDanmakuSyncedKeywords(text: String) {
+        context.settingsDataStore.edit { it[Keys.DANMAKU_SYNCED_KEYWORDS] = text }
+    }
+
+    suspend fun setDanmakuSyncEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.DANMAKU_SYNC_ENABLED] = enabled }
+    }
 
     /** Experimental: two-column home feed. */
     val homeGrid: Flow<Boolean> =

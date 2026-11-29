@@ -2,6 +2,7 @@ package com.ytstyle.bili.data.net
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 import retrofit2.http.Field
 import retrofit2.http.FormUrlEncoded
 import retrofit2.http.GET
@@ -694,6 +695,27 @@ interface BiliApi {
 
     @GET("x/v3/fav/folder/created/list-all")
     suspend fun favFolders(@Query("up_mid") mid: Long): BiliResponse<FavFolderList>
+
+    /**
+     * 番剧 episode interaction state: like, coins and favourite in one call.
+     *
+     * `archive/relation` does not know about a PGC episode, so the archive read
+     * is replaced by this season-scoped endpoint. The values arrive as booleans
+     * or 0/1 integers depending on the field, which is why the repository parses
+     * them by hand.
+     */
+    @GET("pgc/season/episode/community")
+    suspend fun pgcEpisodeCommunity(@Query("ep_id") epId: Long): BiliResponse<JsonElement>
+
+    /**
+     * The signed-in account's 弹幕屏蔽词 list.
+     *
+     * `data` is kept as raw JSON: the payload has shipped both as an array of
+     * strings and as objects carrying the word, so the parser in the repository
+     * accepts every shape rather than failing on a schema change.
+     */
+    @GET("x/dm/filter/user")
+    suspend fun danmakuFilterWords(): BiliResponse<JsonElement>
 
     @GET("x/v3/fav/resource/list")
     suspend fun favResources(

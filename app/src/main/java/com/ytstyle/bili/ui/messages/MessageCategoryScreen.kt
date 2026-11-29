@@ -176,6 +176,9 @@ private fun StateBlock(
 private fun emptyHintFor(category: MessageCategory): String = when (category) {
     MessageCategory.REPLY -> "这里会显示别人对你评论的回复"
     MessageCategory.AT -> "这里会显示有人 @ 你的消息"
-    MessageCategory.LIKE -> "这里会显示别人给你的点赞"
+    // A disabled reminder in Bilibili's own 消息设置 produces exactly this
+    // empty feed, so the wording points there instead of claiming a bug.
+    MessageCategory.LIKE -> "这里会显示别人给你的点赞" +
+        "（若 B 站消息设置里关闭了「收到的赞」提醒，这里会是空的）"
     MessageCategory.SYSTEM -> "这里会显示系统通知"
 }

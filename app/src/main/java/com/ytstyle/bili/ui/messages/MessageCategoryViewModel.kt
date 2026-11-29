@@ -90,6 +90,13 @@ class MessageCategoryViewModel @Inject constructor(
             when (val result = repository.page(category, null)) {
                 is MsgResult.Ok -> {
                     cursor = result.value.cursor
+                    // Counts only: enough to tell "the server returned nothing"
+                    // from "the screen dropped the rows", which is what a
+                    // 收到的赞 report needs.
+                    AppLog.d(
+                        "msg",
+                        "category ${category.name} items=${result.value.entries.size}",
+                    )
                     _state.update {
                         it.copy(
                             entries = result.value.entries,

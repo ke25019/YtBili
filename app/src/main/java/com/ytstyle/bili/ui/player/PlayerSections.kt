@@ -225,47 +225,43 @@ fun VideoInfoSection(
 
         Spacer(Modifier.height(14.dp))
 
-        if (state.isPgc) {
-            Text(
-                text = "番剧的点赞、投币与收藏在官方客户端中操作；这里可以直接观看与发送弹幕。",
-                color = AppTheme.colors.onBackgroundSecondary,
-                fontSize = 11.sp,
-                lineHeight = 16.sp,
+        // 点赞 / 投币 / 收藏 apply to 番剧 too: an episode is an archive
+        // underneath, and the endpoints are addressed by the episode's own
+        // bvid/aid. The previous build replaced this row with a sentence
+        // claiming those actions only worked in the official client, which was
+        // simply wrong.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PrimaryAction(
+                modifier = Modifier.weight(1f),
+                icon = if (state.isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                label = if (state.isLiked) "已点赞" else "点赞",
+                count = state.likeCount,
+                active = state.isLiked,
+                activeTint = YtColors.Red,
+                onClick = onLike,
             )
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                PrimaryAction(
-                    modifier = Modifier.weight(1f),
-                    icon = if (state.isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
-                    label = if (state.isLiked) "已点赞" else "点赞",
-                    count = state.likeCount,
-                    active = state.isLiked,
-                    activeTint = YtColors.Red,
-                    onClick = onLike,
-                )
-                PrimaryAction(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Filled.MonetizationOn,
-                    label = if (state.coinsGiven > 0) "已投${state.coinsGiven}币" else "投币",
-                    count = state.coinCount,
-                    active = state.coinsGiven > 0,
-                    activeTint = YtColors.CoinColor,
-                    onClick = onCoin,
-                )
-                // Bilibili uses a filled star for favourites rather than a heart.
-                PrimaryAction(
-                    modifier = Modifier.weight(1f),
-                    icon = if (state.isFavorited) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                    label = if (state.isFavorited) "已收藏" else "收藏",
-                    count = state.favCount,
-                    active = state.isFavorited,
-                    activeTint = YtColors.FavColor,
-                    onClick = onFavorite,
-                )
-            }
+            PrimaryAction(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Filled.MonetizationOn,
+                label = if (state.coinsGiven > 0) "已投${state.coinsGiven}币" else "投币",
+                count = state.coinCount,
+                active = state.coinsGiven > 0,
+                activeTint = YtColors.CoinColor,
+                onClick = onCoin,
+            )
+            // Bilibili uses a filled star for favourites rather than a heart.
+            PrimaryAction(
+                modifier = Modifier.weight(1f),
+                icon = if (state.isFavorited) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                label = if (state.isFavorited) "已收藏" else "收藏",
+                count = state.favCount,
+                active = state.isFavorited,
+                activeTint = YtColors.FavColor,
+                onClick = onFavorite,
+            )
         }
 
         Spacer(Modifier.height(10.dp))
@@ -746,16 +742,39 @@ fun CommentsSection(
         fun postedByUploader(mid: Long) = ownerMid != 0L && mid == ownerMid
 
         state.replies.forEach { reply ->
-            CommentRow(
-                reply = reply,
-                globalEmotes = state.emotes,
-                isUp = postedByUploader(reply.mid),
-                isTop = reply.rpid in state.topReplyIds,
-                onLike = { onLikeReply(reply.rpid) },
-                onDislike = { onDislikeReply(reply.rpid) },
-                onReply = { onReplyTo(reply) },
-                onUserClick = onUserClick,
-            )
+            val focused = state.focusedReply?.rpid == reply.rpid
+            val row: @Composable () -> Unit = {
+                CommentRow(
+                    reply = reply,
+                    globalEmotes = state.emotes,
+                    isUp = postedByUploader(reply.mid),
+                    isTop = reply.rpid in state.topReplyIds,
+                    onLike = { onLikeReply(reply.rpid) },
+                    onDislike = { onDislikeReply(reply.rpid) },
+                    onReply = { onReplyTo(reply) },
+                    onUserClick = onUserClick,
+                )
+            }
+            if (focused) {
+                // Reached from 回复我的 / @我: the row is marked so it is
+                // obvious which of twenty comments is the notification's.
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(YtColors.Red.copy(alpha = 0.06f)),
+                ) {
+                    Text(
+                        text = "已为你定位到消息中的评论",
+                        color = YtColors.Red,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(start = 12.dp, top = 8.dp),
+                    )
+                    row()
+                }
+            } else {
+                row()
+            }
 
             // Replies live in a grey box under their comment, the way the
             // official client draws them: the embedded preview first, then a

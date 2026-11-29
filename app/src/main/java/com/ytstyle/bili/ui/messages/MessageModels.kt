@@ -1,5 +1,7 @@
 package com.ytstyle.bili.ui.messages
 
+import com.ytstyle.bili.data.net.Reply
+import com.ytstyle.bili.data.net.ReplyMember
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -55,6 +57,14 @@ data class MessageEntry(
     val timeSeconds: Long = 0,
     val timeLabel: String = "",
     val bvid: String? = null,
+    /**
+     * The comment this notification is about, when the payload carries one.
+     *
+     * 回复我的 and @我 both embed the reply object (`rpid`, `root`, `content`,
+     * `member`), which is what lets a tap open the video *and* show that exact
+     * comment instead of only the video's comment list.
+     */
+    val reply: Reply? = null,
 )
 
 /** Server paging cursor; `isEnd` stops the "加载更多" button. */
@@ -110,16 +120,35 @@ internal object MessageParser {
 
     fun page(category: MessageCategory, data: JsonElement?): MessagePage {
         val root = data as? JsonObject ?: return MessagePage()
-        val items = root.arr("items")?.toList().orEmpty()
-        val entries = items.mapNotNull { element ->
-            (element as? JsonObject)?.let { entry(category, it) }
+        // 收到的赞 is the odd one out: the web message centre reads
+        // `data.latest.items` (the newest likes) plus `data.total.items` (the
+        // older, paged ones) and takes its cursor from `data.total.cursor`.
+        // Reading `data.items` — the shape every other feed uses — returns an
+        // empty list with `code: 0`, which is exactly why 收到的赞 looked like a
+        // broken category while 回复我的 worked.
+        val rawItems = if (category == MessageCategory.LIKE) {
+            buildList {
+                root.obj("latest")?.arr("items")?.let { addAll(it.toList()) }
+                root.obj("total")?.arr("items")?.let { addAll(it.toList()) }
+                root.arr("items")?.let { addAll(it.toList()) }
+            }
+        } else {
+            root.arr("items")?.toList().orEmpty()
         }
-        val cursor = root.obj("cursor")
+        val entries = rawItems
+            .mapNotNull { element ->
+                (element as? JsonObject)?.let { entry(category, it) }
+            }
+            .distinctBy { it.id }
+        val cursor = root.obj("cursor") ?: root.obj("total")?.obj("cursor")
         return MessagePage(
             entries = entries,
             cursor = MessageCursor(
                 id = cursor.long("id"),
-                time = cursor.long("time"),
+                // `like_time` is what the next request must send back; the
+                // cursor still calls the field `time`.
+                time = cursor.long("time").takeIf { it > 0 }
+                    ?: cursor.long("like_time"),
                 isEnd = cursor.bool("is_end") ?: entries.isEmpty(),
             ),
         )
@@ -134,7 +163,12 @@ internal object MessageParser {
 
         val senderName = when (category) {
             MessageCategory.REPLY, MessageCategory.AT -> firstUser.str("nickname")
-            MessageCategory.LIKE -> likeSender(firstUser.str("nickname"), item.long("count"))
+            // The like feed names the count `counts` (plural); older payloads
+            // used `count`. Both are read so "xxx 等3人" keeps rendering.
+            MessageCategory.LIKE -> likeSender(
+                firstUser.str("nickname"),
+                item.long("counts").takeIf { it > 0 } ?: item.long("count"),
+            )
             MessageCategory.SYSTEM -> ""
         }
 
@@ -155,6 +189,9 @@ internal object MessageParser {
             )
             MessageCategory.LIKE -> firstText(
                 target.firstText("title", "subject"),
+                // A liked comment carries its text here; without it the row
+                // showed only "某人 赞了你" with no idea what was liked.
+                target.str("target_reply_content"),
                 item.firstText("title", "content"),
             )
             MessageCategory.SYSTEM -> systemSummary(item)
@@ -175,6 +212,28 @@ internal object MessageParser {
         val rawId = item.long("id")
         val id = if (rawId != 0L) rawId else seconds * 1000 + category.ordinal
 
+        // The embedded comment. `item.reply` is where 回复我的 puts it; @我
+        // sometimes nests the same object under `item.item`, so both are
+        // inspected and only an object with a real rpid is accepted.
+        val embedded = if (category == MessageCategory.REPLY || category == MessageCategory.AT) {
+            val source = item.obj("reply") ?: item.obj("item")
+            source?.let(::decodeReply)?.let { reply ->
+                if (reply.member == null && firstUser != null) {
+                    reply.copy(
+                        member = ReplyMember(
+                            mid = firstUser.long("mid").toString(),
+                            uname = firstUser.str("nickname"),
+                            avatar = firstUser.str("avatar"),
+                        ),
+                    )
+                } else {
+                    reply
+                }
+            }
+        } else {
+            null
+        }
+
         return MessageEntry(
             id = id,
             category = category,
@@ -184,8 +243,18 @@ internal object MessageParser {
             timeSeconds = seconds,
             timeLabel = label,
             bvid = bvid,
+            reply = embedded,
         )
     }
+
+    private val replyJson = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    /** Deserialises one embedded reply; anything malformed is simply dropped. */
+    private fun decodeReply(element: JsonElement): Reply? = runCatching {
+        val objectValue = element as? JsonObject ?: return null
+        if (objectValue.long("rpid") <= 0) return null
+        replyJson.decodeFromJsonElement(Reply.serializer(), objectValue)
+    }.getOrNull()
 
     /**
      * Picks the first timestamp the item carries, in category-specific order.
