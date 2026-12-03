@@ -321,7 +321,18 @@ class SettingsStore @Inject constructor(
 
     /** Default `qn` for playback; 80 is Bilibili's 1080P. */
     val defaultQuality: Flow<Int> =
-        context.settingsDataStore.data.map { (it[Keys.DEFAULT_QUALITY] ?: "80").toIntOrNull() ?: 80 }
+        context.settingsDataStore.data.map { prefs ->
+            val qn = (prefs[Keys.DEFAULT_QUALITY] ?: "80").toIntOrNull() ?: 80
+            // 116 (1080P 60帧) and 74 (720P 60帧) are no longer offered as a
+            // default tier: they only exist on some videos. A profile that
+            // still stores one falls back to the nearest regular tier instead
+            // of showing "nothing selected".
+            when (qn) {
+                116 -> 112
+                74 -> 64
+                else -> qn
+            }
+        }
 
     /** Preferred audio track id; 0 means "highest available". */
     val audioPreference: Flow<AudioPreference> =

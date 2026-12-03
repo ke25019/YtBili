@@ -98,6 +98,8 @@ private enum class SettingsPage(val title: String, val parent: SettingsPage?) {
     PlaybackOptions("播放选项", Playback),
     AudioVideo("音画设置", Playback),
     Danmaku("弹幕设置", Root),
+    /** 离线缓存 is a shipped feature now, so it has its own entry. */
+    OfflineCache("离线缓存", Root),
     Account("账户", Root),
     Experiments("实验性功能", Root),
     About("关于", Root),
@@ -124,7 +126,7 @@ fun SettingsScreen(
     // Shizuku may have been installed/started/authorised while the app was in
     // the background; re-read its state whenever the experimental page is shown.
     LaunchedEffect(page) {
-        if (page == SettingsPage.Experiments) viewModel.refreshShizuku()
+        if (page == SettingsPage.OfflineCache) viewModel.refreshShizuku()
     }
 
     /**
@@ -237,12 +239,15 @@ fun SettingsScreen(
                     NavRow("首页推荐设置", "首页排版与推荐内容") { page = SettingsPage.HomeFeed }
                     NavRow("播放", "弹幕、自动播放、流量") { page = SettingsPage.Playback }
                     NavRow("弹幕设置", "字号、透明度、显示区域、速度") { page = SettingsPage.Danmaku }
+                    NavRow("离线缓存", "读取官方客户端缓存、Shizuku 直读") {
+                        page = SettingsPage.OfflineCache
+                    }
                     NavRow("账户", "切换账户、退出登录与本地数据") { page = SettingsPage.Account }
                     NavRow("实验性功能", "尚未稳定、默认关闭的选项") { page = SettingsPage.Experiments }
                     NavRow("关于", "版本与说明") { page = SettingsPage.About }
                 }
 
-                SettingsPage.Experiments -> {
+                SettingsPage.OfflineCache -> {
                     SectionTitle("离线缓存")
                     SwitchRow(
                         "读取其他客户端的缓存",
@@ -310,8 +315,10 @@ fun SettingsScreen(
                             onRescan = viewModel::scanExternalCache,
                         )
                     }
+                }
 
-                    Spacer(Modifier.height(18.dp))
+                SettingsPage.Experiments -> {
+                    Spacer(Modifier.height(4.dp))
                     SectionTitle("首页")
                     SwitchRow(
                         "打开应用时自动刷新推荐流",
@@ -417,14 +424,18 @@ fun SettingsScreen(
                         lineHeight = 16.sp,
                     )
                     Spacer(Modifier.height(10.dp))
-                    Quality.entries.forEach { quality ->
-                        PickRow(
-                            label = quality.label,
-                            selected = quality.qn == defaultQuality,
-                            onClick = { viewModel.setDefaultQuality(quality.qn) },
-                        )
-                        Spacer(Modifier.height(8.dp))
-                    }
+                    // 60帧档位只影响播放中的手动切换，不作为「默认画质」：
+                    // 它们只在部分视频上存在，选成默认后经常要再降档。
+                    Quality.entries
+                        .filterNot { it == Quality.Q1080P60 || it == Quality.Q720P60 }
+                        .forEach { quality ->
+                            PickRow(
+                                label = quality.label,
+                                selected = quality.qn == defaultQuality,
+                                onClick = { viewModel.setDefaultQuality(quality.qn) },
+                            )
+                            Spacer(Modifier.height(8.dp))
+                        }
 
                     Spacer(Modifier.height(18.dp))
                     SectionTitle("默认音质")
@@ -483,7 +494,9 @@ fun SettingsScreen(
                         showColor = showColor,
                         showAdvanced = showAdvanced,
                         keywords = keywords,
-                        syncedCount = syncedKeywords.lines().count { it.isNotBlank() },
+                        syncedWords = syncedKeywords.lines()
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() },
                         syncEnabled = syncEnabled,
                         syncing = syncing,
                         syncMessage = syncMessage,

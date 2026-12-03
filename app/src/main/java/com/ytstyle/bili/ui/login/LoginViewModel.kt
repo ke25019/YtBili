@@ -392,9 +392,25 @@ class LoginViewModel @Inject constructor(
     }
 
     fun onCaptchaSolved(validate: String, seccode: String) {
+        // A second success callback must not submit again: the validate pair is
+        // single-use, so the duplicate would come back as -105 after the first
+        // request already sent the SMS.
+        if (_state.value.stage != LoginStage.Captcha) return
         captchaTimeoutJob?.cancel()
         captchaValidate = validate
         captchaSeccode = seccode
+        if (validate.isBlank()) {
+            onCaptchaFailed("安全验证没有返回结果，请重试")
+            return
+        }
+        // Lengths only: enough to tell an empty bridge callback from a rejected
+        // one without putting a captcha token into a shareable log.
+        AppLog.w(
+            "login",
+            "captcha solved: validateLen=${validate.length} seccodeLen=${seccode.length} " +
+                "challenge=${_state.value.geetest?.challenge.orEmpty().take(8)} " +
+                "tokenLen=${_state.value.captchaToken.length}",
+        )
         _state.update { it.copy(stage = LoginStage.Submitting) }
         continueAfterCaptcha(_state.value.captchaToken)
     }
@@ -452,6 +468,15 @@ class LoginViewModel @Inject constructor(
 
     private fun performSmsSend(token: String) {
         val current = _state.value
+        val validate = captchaValidate
+        val seccode = seccodeFor(validate, captchaSeccode)
+        AppLog.w(
+            "login",
+            "sms/send cid=${biliCountryId(current.countryCode)} " +
+                "telLen=${current.tel.length} tokenLen=${token.length} " +
+                "challenge=${current.geetest?.challenge.orEmpty().take(8)} " +
+                "validateLen=${validate.length} seccodeLen=${seccode.length}",
+        )
         viewModelScope.launch {
             when (
                 val result = repository.smsSend(
@@ -459,8 +484,8 @@ class LoginViewModel @Inject constructor(
                     cid = biliCountryId(current.countryCode),
                     token = token,
                     challenge = current.geetest?.challenge.orEmpty(),
-                    validate = captchaValidate,
-                    seccode = captchaSeccode,
+                    validate = validate,
+                    seccode = seccode,
                 )
             ) {
                 is Result.Ok -> {
@@ -514,7 +539,7 @@ class LoginViewModel @Inject constructor(
                     token = token,
                     challenge = current.geetest?.challenge.orEmpty(),
                     validate = captchaValidate,
-                    seccode = captchaSeccode,
+                    seccode = seccodeFor(captchaValidate, captchaSeccode),
                 )
             ) {
                 is Result.Err -> failWith(result.message)
@@ -635,3 +660,14 @@ class LoginViewModel @Inject constructor(
  * prefix is translated here instead of being sent raw.
  */
 private fun biliCountryId(dialCode: Int): Int = if (dialCode == 86) 1 else dialCode
+
+/**
+ * The `seccode` Bilibili expects.
+ *
+ * Geetest v3 reports `geetest_seccode` as `validate|jordan`; the click-captcha
+ * build used here does not always populate that field, and sending only
+ * `validate` makes `/sms/send` answer `-105 验证码错误`. Deriving it from
+ * `validate` is exactly what the front-end would have produced.
+ */
+private fun seccodeFor(validate: String, seccode: String): String =
+    seccode.ifBlank { if (validate.isBlank()) "" else "$validate|jordan" }

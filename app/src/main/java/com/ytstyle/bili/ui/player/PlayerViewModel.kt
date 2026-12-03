@@ -161,7 +161,8 @@ data class PlayerUiState(
     val danmakuShowColor: Boolean = true,
     val danmakuShowAdvanced: Boolean = true,
     val danmakuKeywordText: String = "",
-    val danmakuSyncedCount: Int = 0,
+    /** The account's synced 屏蔽词, shown by the settings panel. */
+    val danmakuSyncedWords: List<String> = emptyList(),
     val danmakuSyncEnabled: Boolean = true,
     val danmakuSyncing: Boolean = false,
     val danmakuSyncMessage: String? = null,
@@ -575,7 +576,7 @@ class PlayerViewModel @Inject constructor(
                 showColor = color,
                 showAdvanced = advanced,
                 localText = local,
-                syncedText = if (useSynced) synced else "",
+                syncedText = synced,
                 syncEnabled = useSynced,
             )
         }
@@ -599,7 +600,7 @@ class PlayerViewModel @Inject constructor(
                         danmakuShowColor = values.showColor,
                         danmakuShowAdvanced = values.showAdvanced,
                         danmakuKeywordText = values.localText,
-                        danmakuSyncedCount = values.syncedCount(),
+                        danmakuSyncedWords = values.syncedWords(),
                         danmakuSyncEnabled = values.syncEnabled,
                     )
                 }
@@ -616,11 +617,12 @@ class PlayerViewModel @Inject constructor(
         val syncEnabled: Boolean,
     ) {
         fun blockedWords(): List<String> =
-            (localText.lines() + syncedText.lines())
+            (localText.lines() + if (syncEnabled) syncedText.lines() else emptyList())
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
 
-        fun syncedCount(): Int = syncedText.lines().count { it.isNotBlank() }
+        fun syncedWords(): List<String> =
+            syncedText.lines().map { it.trim() }.filter { it.isNotEmpty() }
     }
 
     /**

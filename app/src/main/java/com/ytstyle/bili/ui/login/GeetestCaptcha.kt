@@ -188,6 +188,10 @@ private fun buildCaptchaHtml(gt: String, challenge: String): String = """
     window.onerror = function (m) { reportError(m); };
 
     var captchaReady = false;
+    // Geetest can fire onSuccess more than once (for example after its own
+    // internal re-render). A second report would reuse a single-use validate and
+    // make Bilibili answer -105 even though the SMS was already sent.
+    var solvedReported = false;
 
     // A white box with no explanation is the worst outcome: if nothing has been
     // rendered after six seconds, say so instead of leaving the user waiting.
@@ -224,13 +228,20 @@ private fun buildCaptchaHtml(gt: String, challenge: String): String = """
         }
         captcha.onSuccess(function () {
           captchaReady = true;
-          var v = captcha.getValidate() || {};
-          // `validate` is the raw geetest_validate string and `seccode` is
-          // geetest_seccode. Sending the whole object as JSON — which this page
-          // used to do — makes Bilibili answer "验证码错误" (-105) even though the
-          // challenge was solved, because the login POST expects the two fields
-          // verbatim.
-          window.DroidBridge.onSuccess(v.geetest_validate || '', v.geetest_seccode || '');
+          if (solvedReported) return;
+          solvedReported = true;
+          // Reading on the next tick: the click-captcha build populates
+          // getValidate() just after the callback, and an immediate read can be
+          // empty — which Bilibili then rejects as 验证码错误.
+          setTimeout(function () {
+            var v = captcha.getValidate() || {};
+            // `validate` is the raw geetest_validate string and `seccode` is
+            // geetest_seccode. Sending the whole object as JSON — which this page
+            // used to do — makes Bilibili answer "验证码错误" (-105) even though the
+            // challenge was solved, because the login POST expects the two fields
+            // verbatim.
+            window.DroidBridge.onSuccess(v.geetest_validate || '', v.geetest_seccode || '');
+          }, 60);
         });
         captcha.onError(function (err) {
           reportError((err && err.message) ? err.message : 'captcha error');

@@ -73,7 +73,7 @@ fun DanmakuSettingsPanel(
     showColor: Boolean = true,
     showAdvanced: Boolean = true,
     keywords: String = "",
-    syncedCount: Int = 0,
+    syncedWords: List<String> = emptyList(),
     syncEnabled: Boolean = true,
     syncing: Boolean = false,
     syncMessage: String? = null,
@@ -240,9 +240,14 @@ fun DanmakuSettingsPanel(
         }
 
         Spacer(Modifier.height(8.dp))
+        var showSyncedWords by remember(syncedWords) { mutableStateOf(false) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = if (syncedCount > 0) "同步B站屏蔽词（$syncedCount）" else "同步B站屏蔽词",
+                text = if (syncedWords.isNotEmpty()) {
+                    "同步B站屏蔽词（${syncedWords.size}）"
+                } else {
+                    "同步B站屏蔽词"
+                },
                 color = if (onDark) Color(0xCCFFFFFF) else YtColors.Red,
                 fontSize = 12.sp,
                 modifier = Modifier
@@ -250,6 +255,17 @@ fun DanmakuSettingsPanel(
                     .clickable(enabled = !syncing, onClick = onSync)
                     .padding(horizontal = 6.dp, vertical = 4.dp),
             )
+            if (syncedWords.isNotEmpty()) {
+                Text(
+                    text = if (showSyncedWords) "收起列表" else "查看列表",
+                    color = if (onDark) Color(0xCCFFFFFF) else AppTheme.colors.onBackgroundSecondary,
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showSyncedWords = !showSyncedWords }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                )
+            }
             Spacer(Modifier.weight(1f))
             if (syncing) {
                 CircularProgressIndicator(
@@ -276,6 +292,25 @@ fun DanmakuSettingsPanel(
                 color = if (onDark) Color(0xCCFFFFFF) else AppTheme.colors.onBackgroundSecondary,
                 fontSize = 11.sp,
             )
+        }
+        if (showSyncedWords && syncedWords.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (onDark) Color(0x22FFFFFF) else AppTheme.colors.chipBackground)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    // The account's own list, read-only: it is replaced on the
+                    // next sync, so editing it here would be lost.
+                    text = syncedWords.joinToString("、"),
+                    color = if (onDark) Color(0xCCFFFFFF) else AppTheme.colors.onBackground,
+                    fontSize = 11.sp,
+                    lineHeight = 17.sp,
+                )
+            }
         }
     }
 }

@@ -938,7 +938,7 @@ fun PlayerScreen(
                                 showColor = state.danmakuShowColor,
                                 showAdvanced = state.danmakuShowAdvanced,
                                 keywords = state.danmakuKeywordText,
-                                syncedCount = state.danmakuSyncedCount,
+                                syncedWords = state.danmakuSyncedWords,
                                 syncEnabled = state.danmakuSyncEnabled,
                                 syncing = state.danmakuSyncing,
                                 syncMessage = state.danmakuSyncMessage,
@@ -1623,7 +1623,12 @@ private fun PlayerSurface(
             if (!inPip) {
                 DanmakuOverlay(
                     items = state.danmaku,
-                    positionMs = { positionMs },
+                    // Ask the player directly instead of reusing the 100 ms UI
+                    // ticker: a 10 Hz position made scrolling comments advance
+                    // in visible steps. `currentPosition` is interpolated from
+                    // the system clock, so the canvas gets a smooth timestamp
+                    // every frame.
+                    positionMs = { exoPlayer.currentPosition },
                     isPlaying = isPlaying,
                     videoAspectRatio = videoAspect,
                     config = danmakuConfig.copy(

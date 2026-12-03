@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.ytstyle.bili.data.net.DynamicApi
 import com.ytstyle.bili.data.net.DynamicEntry
 import com.ytstyle.bili.data.net.Reply
+import com.ytstyle.bili.data.net.ReplyContent
 import com.ytstyle.bili.data.net.ReplyMember
 import com.ytstyle.bili.data.net.parseDynamicDetail
 import com.ytstyle.bili.data.repo.BiliRepository
@@ -206,6 +207,14 @@ class DynamicDetailViewModel @Inject constructor(
                             uname = selfName.ifBlank { "我" },
                             avatar = selfFace,
                         ),
+                        // `reply/add` carries only the new rpid; without this the
+                        // row appeared with the right avatar/name but an empty
+                        // body until the page was reloaded.
+                        content = result.value.content
+                            ?.takeIf { it.message.isNotBlank() }
+                            ?: ReplyContent(message = text),
+                        ctime = result.value.ctime.takeIf { it > 0 }
+                            ?: (System.currentTimeMillis() / 1000),
                     )
                     _state.update { current ->
                         val updated = current.entry?.copy(
