@@ -1,13 +1,6 @@
 package com.ytstyle.bili.ui.player
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.widget.Toast
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,8 +16,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -115,6 +106,33 @@ private fun compileWordRule(raw: String): Regex? {
 }
 
 /**
+ * Where the last drawn danmaku ended up, for hit testing.
+ *
+ * The overlay deliberately installs **no** pointer input of its own. In Compose
+ * only the topmost sibling that handles pointers receives a touch, so an overlay
+ * with a gesture detector takes every tap on the picture and the surface below it
+ * never sees one — which is exactly why the video controls stopped appearing when
+ * tapping the video. Instead the overlay records what it drew and the player's
+ * existing tap handler asks this table whether the finger landed on a comment.
+ *
+ * A plain list, not snapshot state: it is written during draw and read when a
+ * finger goes down, and recomposing on every frame would be wasteful.
+ */
+class DanmakuHitTargets {
+    private val targets = ArrayList<Pair<Rect, String>>(64)
+
+    fun clear() = targets.clear()
+
+    fun add(rect: Rect, text: String) {
+        targets += rect to text
+    }
+
+    /** The text of the topmost comment under [position], if any. */
+    fun hitAt(position: Offset): String? =
+        targets.lastOrNull { it.first.contains(position) }?.second
+}
+
+/**
  * Renders danmaku over the video surface.
  *
  * Scrolling comments are assigned to "lanes": a comment takes the first lane
@@ -135,10 +153,8 @@ private fun compileWordRule(raw: String): Regex? {
  *     of filtering the whole list.
  *  3. **The outline is a text shadow**, not eight offset stroke passes.
  *
- * Tapping a comment copies its text. The gesture handling is hand-rolled
- * rather than [androidx.compose.foundation.gestures.detectTapGestures] because
- * that helper consumes every press it sees, which would stop a tap on empty
- * picture from toggling the player chrome.
+ * Tapping a comment copies it; the caller does the copying, using [hits] to find
+ * out what is under the finger (see [DanmakuHitTargets]).
  *
  * [videoAspectRatio] is the width/height of the video itself; danmaku are
  * clipped to the letterboxed video rectangle so they never appear over the
@@ -152,10 +168,10 @@ fun DanmakuOverlay(
     videoAspectRatio: Float?,
     config: DanmakuConfig,
     modifier: Modifier = Modifier,
+    /** Filled with the rectangles drawn this frame, for tap-to-copy. */
+    hits: DanmakuHitTargets? = null,
 ) {
     if (!config.enabled || items.isEmpty() || config.types.isEmpty()) return
-
-    val context = LocalContext.current
 
     // Type/colour/keyword filtering happens once per config or list change, not
     // once per comment per frame.
@@ -185,30 +201,12 @@ fun DanmakuOverlay(
     val styleCache = remember(visibleItems) { HashMap<Int, TextStyle>(8) }
     val fixedRows = remember(visibleItems) { assignFixedRows(visibleItems) }
 
-    // Rectangles drawn on the last frame, for hit testing. A plain map: it is
-    // only read when a finger goes down, so it does not need to be observable.
-    val hitAreas = remember { ArrayList<Pair<Rect, String>>(64) }
+    // Rectangles drawn on the last frame, for hit testing. The caller's table is
+    // used when it supplied one; the local fallback keeps the overlay usable on
+    // its own (and keeps the draw code free of null checks).
+    val hitAreas = hits ?: remember { DanmakuHitTargets() }
 
-    Canvas(
-        modifier = modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val hit = hitAreas.lastOrNull { it.first.contains(down.position) }
-                    if (hit == null) {
-                        // Nothing under the finger: leave the event alone so the
-                        // surface keeps its show/hide-chrome tap.
-                        return@awaitEachGesture
-                    }
-                    val up = waitForUpOrCancellation()
-                    if (up != null) {
-                        up.consume()
-                        copyDanmaku(context, hit.second)
-                    }
-                }
-            },
-    ) {
+    Canvas(modifier = modifier.fillMaxSize()) {
         @Suppress("UNUSED_EXPRESSION") frameNanos
 
         val now = positionMs()
@@ -313,16 +311,6 @@ internal fun assignFixedRows(items: List<DanmakuItem>): Map<DanmakuItem, Int> {
     return result
 }
 
-/** Copies a comment and tells the user, the same way the official client does. */
-private fun copyDanmaku(context: Context, text: String) {
-    if (text.isBlank()) return
-    runCatching {
-        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        manager?.setPrimaryClip(ClipData.newPlainText("弹幕", text))
-        Toast.makeText(context, "已复制弹幕", Toast.LENGTH_SHORT).show()
-    }
-}
-
 /**
  * The rectangle the video actually occupies inside [container], assuming a
  * fit-centre resize. Danmaku are clipped to this so they never spill onto the
@@ -394,7 +382,7 @@ private fun DrawScope.drawScrolling(
     laneHeight: Float,
     laneFreeAt: LongArray,
     traverse: Float,
-    hits: MutableList<Pair<Rect, String>>,
+    hits: DanmakuHitTargets,
 ) {
     val textWidth = layout.size.width.toFloat()
     val elapsed = (now - item.timeMs).toFloat()
@@ -413,21 +401,21 @@ private fun DrawScope.drawScrolling(
         textLayoutResult = layout,
         topLeft = Offset(x, top),
     )
-    hits += Rect(x, top, x + textWidth, top + layout.size.height) to item.text
+    hits.add(Rect(x, top, x + textWidth, top + layout.size.height), item.text)
 }
 
 private fun DrawScope.drawFixed(
     layout: TextLayoutResult,
     rect: Rect,
     y: Float,
-    hits: MutableList<Pair<Rect, String>>,
+    hits: DanmakuHitTargets,
     text: String,
 ) {
     val width = layout.size.width.toFloat()
     val x = rect.left + (rect.width - width) / 2f
     if (x < rect.left) return
     drawText(textLayoutResult = layout, topLeft = Offset(x, y))
-    hits += Rect(x, y, x + width, y + layout.size.height) to text
+    hits.add(Rect(x, y, x + width, y + layout.size.height), text)
 }
 
 /** Converts dp to pixels inside a draw scope. */

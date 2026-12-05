@@ -156,8 +156,17 @@ android {
         // screens, low-res-first images, buffering indicator, auto-cast, 屏蔽词
         // one per line and a working add button, SMS cid fix, cache auto-clean,
         // and keep-screen-on. Version chosen by the user.
-        versionCode = 39
-        versionName = "1.16.0-beta"
+        //
+        // 1.16.1-beta: two regressions from 1.16.0. (a) `is_senior_member` is an
+        // integer on the wire, so modelling it as a Boolean made every
+        // `acc/info` response fail to parse and 个人主页 would not open at all.
+        // (b) the danmaku overlay installed its own gesture detector, and the
+        // topmost sibling in a Box takes every touch — so tapping the video no
+        // longer revealed the controls. Tap-to-copy now runs through the
+        // player's own tap handler. Also caps 强行播放 recovery so an
+        // undecodable 4K stream falls back a tier instead of looping on errors.
+        versionCode = 40
+        versionName = "1.16.1-beta"
 
         vectorDrawables { useSupportLibrary = true }
     }

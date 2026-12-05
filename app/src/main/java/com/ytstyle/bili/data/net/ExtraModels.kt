@@ -165,14 +165,19 @@ data class SpaceProfile(
     @SerialName("top_photo") val topPhoto: String = "",
     @SerialName("ip_location") val ipLocation: String = "",
     /**
-     * 硬核会员 flag.
+     * 硬核会员 flag, as the API sends it.
      *
-     * Present in `x/space/acc/info` (verified against a live response); it is
-     * what earns the lightning mark on the Lv badge, the only visual difference
-     * between a 硬核 Lv6 and an ordinary one.
+     * It is an **integer** (`0`/`1`), not a JSON boolean — modelling it as a
+     * `Boolean` made every `acc/info` response throw
+     * `Expected valid boolean literal prefix, but had '0'` and the whole space
+     * page failed to open. Read it through [isSeniorMember].
      */
-    @SerialName("is_senior_member") val isSeniorMember: Boolean = false,
-)
+    @SerialName("is_senior_member") val seniorMemberFlag: Int = 0,
+) {
+    /** True when the account is a 硬核会员, which is what the ⚡ on Lv6 means. */
+    val isSeniorMember: Boolean
+        get() = seniorMemberFlag == 1
+}
 
 @Serializable
 data class SpaceOfficial(

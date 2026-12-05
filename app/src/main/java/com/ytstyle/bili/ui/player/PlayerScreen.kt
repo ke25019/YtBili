@@ -113,6 +113,7 @@ import com.ytstyle.bili.ui.cast.CastViewModel
 import com.ytstyle.bili.ui.components.CompactSlider
 import com.ytstyle.bili.ui.components.SystemBarIcons
 import com.ytstyle.bili.ui.components.SystemBarsState
+import com.ytstyle.bili.ui.components.copyPlainText
 import com.ytstyle.bili.ui.components.formatCount
 import com.ytstyle.bili.ui.theme.YtColors
 
@@ -517,7 +518,15 @@ fun PlayerScreen(
                     androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                     error.errorCode ==
                     androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
-                if (retryable) viewModel.retryWithBackup()
+                // Media3's own hvcC parser throws on an HEVC stream whose
+                // parameter set carries a prefix SEI; the error surfaces as a
+                // source error, so retrying the *mirrors* of that same track can
+                // only fail again — and it did, four times in a second. Those go
+                // straight to the codec walk below instead.
+                val hvcCParseBug = error.cause is IndexOutOfBoundsException ||
+                    error.message?.contains("IndexOutOfBoundsException") == true
+
+                if (retryable && !hvcCParseBug) viewModel.retryWithBackup()
 
                 // 强行播放: a decoder that rejected one variant may still play
                 // the same quality as another codec, so walk them before
@@ -528,8 +537,12 @@ fun PlayerScreen(
                     androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
                     error.errorCode ==
                     androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
-                if (decodingFailed && state.forceQuality && viewModel.retryWithAlternateCodec()) {
-                    AppLog.w("player", "forced quality: retrying with another codec")
+                if ((decodingFailed || hvcCParseBug) && state.forceQuality) {
+                    if (viewModel.retryWithAlternateCodec()) {
+                        AppLog.w("player", "forced quality: retrying with another codec")
+                    } else if (viewModel.fallbackToLowerQuality()) {
+                        AppLog.w("player", "forced quality: no codec left, dropping a tier")
+                    }
                 }
             }
         }
@@ -1623,6 +1636,11 @@ private fun PlayerSurface(
     // API 29+ writes through MediaStore with no permission at all and never
     // reaches the launcher.
     val screenshotContext = LocalContext.current
+
+    // What the danmaku overlay drew last frame; the surface's tap handler reads
+    // it to decide between "copy this comment" and "show the controls".
+    val danmakuHits = remember { DanmakuHitTargets() }
+    val tapContext = LocalContext.current
     var pendingCapture by remember { mutableStateOf(false) }
     val storagePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -1692,12 +1710,27 @@ private fun PlayerSurface(
             // Tap = show/hide the chrome (the "点击视频才展示 UI" behaviour);
             // long-press = 2x, released on lift. Audio-only has no picture to
             // tap and keeps its controls permanently.
+            //
+            // A tap that landed on a comment copies it instead. The decision is
+            // taken *here* rather than inside the danmaku overlay on purpose: in
+            // Compose only one overlapping sibling receives a touch, and the
+            // overlay is drawn above this box, so a gesture detector over there
+            // would swallow every tap and the controls would never appear.
             Box(
-                modifier = surfaceModifier.pointerInput(inPip, isLocked) {
+                modifier = surfaceModifier.pointerInput(inPip, isLocked, danmakuHits) {
                     detectTapGestures(
                         // A locked landscape player swallows taps: that is the
                         // entire point of the lock.
-                        onTap = { if (!isLocked) onToggleChrome() },
+                        onTap = { position ->
+                            if (!isLocked) {
+                                val copied = danmakuHits.hitAt(position)
+                                if (copied != null) {
+                                    copyPlainText(tapContext, copied, toast = "已复制弹幕")
+                                } else {
+                                    onToggleChrome()
+                                }
+                            }
+                        },
                         onLongPress = { if (!isLocked) onSpeedBoostChange(true) },
                         onPress = {
                             tryAwaitRelease()
@@ -1728,16 +1761,17 @@ private fun PlayerSurface(
                     // clipToBounds keeps comments inside the picture even when
                     // the container is a different shape from the video.
                     modifier = surfaceModifier.clipToBounds(),
+                    hits = danmakuHits,
                 )
             }
         }
 
         // 缓冲提示. Drawn over the picture and under the chrome, and it never
-        // takes a touch: a stall must not eat the tap that reveals the controls.
+        // takes a touch: a stall must not eat the tap that reveals the controls,
+        // which is why it carries no pointer input at all.
         if (isBuffering && !inPip && !state.audioOnly) {
             Box(
-                modifier = surfaceModifier
-                    .pointerInput(Unit) { },
+                modifier = surfaceModifier,
                 contentAlignment = Alignment.Center,
             ) {
                 Column(

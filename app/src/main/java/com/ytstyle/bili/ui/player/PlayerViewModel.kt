@@ -385,6 +385,16 @@ class PlayerViewModel @Inject constructor(
     /** Codec strings already attempted by [retryWithAlternateCodec]. */
     private var triedCodecs: Set<String> = emptySet()
 
+    /**
+     * How many automatic recoveries this video has already used.
+     *
+     * 强行播放 deliberately asks for streams the device may not decode, so a
+     * failure is expected rather than exceptional — but retrying forever turns
+     * one unsupported stream into a black screen that keeps rebuilding itself.
+     * After [MAX_RECOVERY_ATTEMPTS] the player stops and shows the error.
+     */
+    private var recoveryAttempts = 0
+
     init {
         // 回复我的 / @我 hand the exact comment over before navigating. It is
         // consumed even when the bvid does not match, so a stale hand-off can
@@ -694,6 +704,9 @@ class PlayerViewModel @Inject constructor(
         }
         // A new video or episode invalidates the cast URL with it: the old one
         // is signed for the previous cid and would 403 on the television.
+        // Recovery state belongs to a stream too, so it starts fresh here.
+        recoveryAttempts = 0
+        triedCodecs = emptySet()
         _state.update { it.copy(isLoading = true, error = null, castUrl = null) }
 
         viewModelScope.launch {
@@ -1171,6 +1184,7 @@ class PlayerViewModel @Inject constructor(
      * the error is worth showing.
      */
     fun retryWithAlternateCodec(): Boolean {
+        if (recoveryAttempts >= MAX_RECOVERY_ATTEMPTS) return false
         val current = _state.value.videoTrack ?: return false
         val data = _state.value.playData ?: return false
         val tracks = data.dash?.video.orEmpty()
@@ -1181,6 +1195,7 @@ class PlayerViewModel @Inject constructor(
             .filter { it.id == current.id && it.codecs !in tried && it.baseUrl.isNotBlank() }
             .maxByOrNull { it.bandwidth }
             ?: return false
+        recoveryAttempts++
         mirrorIndex = 0
         _state.update {
             it.copy(
@@ -1191,6 +1206,31 @@ class PlayerViewModel @Inject constructor(
                 error = null,
             )
         }
+        return true
+    }
+
+    /**
+     * 强行播放的后备：drops one quality tier when nothing in the current one
+     * decodes.
+     *
+     * The experiment exists to *try* a stream the device says it cannot handle.
+     * When every codec at that tier fails, stopping on a black screen is worse
+     * than playing the next tier down, which is what the user would do by hand.
+     */
+    fun fallbackToLowerQuality(): Boolean {
+        if (recoveryAttempts >= MAX_RECOVERY_ATTEMPTS) return false
+        val current = _state.value
+        val qn = current.currentQuality.qn
+        val height = current.currentQuality.height
+        val lower = current.availableQualities
+            .filter { it.qn != qn && it.height < height }
+            .maxByOrNull { it.height }
+            ?: return false
+        recoveryAttempts++
+        triedCodecs = emptySet()
+        mirrorIndex = 0
+        AppLog.w("player", "forced quality: falling back to ${lower.label}")
+        selectQuality(lower)
         return true
     }
 
@@ -2224,6 +2264,15 @@ class PlayerViewModel @Inject constructor(
 
     private companion object {
         const val MAX_COINS = 2
+
+        /**
+         * Stop automatic recovery after this many attempts.
+         *
+         * Two codec swaps and one quality drop is enough to tell "this stream is
+         * not going to play" from "one mirror was bad"; beyond that the player
+         * would just be flickering between failures.
+         */
+        const val MAX_RECOVERY_ATTEMPTS = 3
 
         /** What 重置弹幕设置 restores: every mode visible. */
         val DEFAULT_DANMAKU_TYPES = setOf(
