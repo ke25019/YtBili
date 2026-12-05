@@ -653,13 +653,19 @@ class LoginViewModel @Inject constructor(
 }
 
 /**
- * Bilibili's cid is the **country-list id**, not the dialling prefix.
+ * The `cid` these endpoints want is the **dialling prefix** (`country_id` in
+ * `/web/generic/country/list`), not the list `id`.
  *
- * 中国大陆 is id = 1 whose country_id is "86"; the form shows "+86" because
- * that is what users recognise. The login endpoints want the list id, so the
- * prefix is translated here instead of being sent raw.
+ * Sending the list id was what made `/sms/send` answer `86005 手机号格式错误`
+ * after the captcha had already been accepted: China mainland is `id = 1` and
+ * `country_id = "86"`, so `cid = 1` was read as the +1 (US/Canada) region and
+ * an 11-digit mainland number failed its format check. The current web front
+ * end and the maintained clients all post the prefix itself.
+ *
+ * The value is passed through unchanged, and the mapping lives here rather than
+ * at the call sites so a future server-side change is a one-line fix.
  */
-private fun biliCountryId(dialCode: Int): Int = if (dialCode == 86) 1 else dialCode
+private fun biliCountryId(dialCode: Int): Int = dialCode
 
 /**
  * The `seccode` Bilibili expects.

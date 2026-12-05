@@ -18,6 +18,8 @@ import javax.inject.Inject
 
 data class SessionDetailUiState(
     val peerName: String = "",
+    /** The peer's uid, used by the avatar to open their 个人主页. */
+    val peerMid: Long = 0,
     /** The peer's avatar, shown beside incoming bubbles. */
     val peerFace: String = "",
     /** The signed-in user's own name and avatar, shown beside outgoing bubbles. */
@@ -94,6 +96,7 @@ class SessionDetailViewModel @Inject constructor(
     private val _state = MutableStateFlow(
         SessionDetailUiState(
             peerName = peerName.ifBlank { SessionPeerSelection.takeIf { it.talkerId == talkerId }?.name.orEmpty() },
+            peerMid = talkerId,
             peerFace = SessionPeerSelection.takeIf { it.talkerId == talkerId }?.face.orEmpty(),
         ),
     )

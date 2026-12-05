@@ -405,6 +405,23 @@ data class ReplyPagination(
 data class ReplyPage(val count: Int = 0, val num: Int = 0, val size: Int = 0)
 
 @Serializable
+data class ReplyAddResult(
+    val rpid: Long = 0,
+    @SerialName("rpid_str") val rpidStr: String = "",
+    val root: Long = 0,
+    val parent: Long = 0,
+    /**
+     * The comment as stored by the server. Reading the whole response as a
+     * [Reply] — which is what the client used to do — left every posted comment
+     * with an empty body and a 1970 timestamp, because the text and the author
+     * live in this nested object while the top level only carries the id.
+     */
+    val reply: Reply? = null,
+    /** Sometimes present instead of [reply] when the comment is held for review. */
+    @SerialName("need_captcha") val needCaptcha: Boolean = false,
+)
+
+@Serializable
 data class Reply(
     val rpid: Long = 0,
     val oid: Long = 0,
@@ -1092,7 +1109,7 @@ interface BiliApi {
         @Field("root") root: Long?,
         @Field("parent") parent: Long?,
         @Field("csrf") csrf: String,
-    ): BiliResponse<Reply>
+    ): BiliResponse<ReplyAddResult>
 
     @FormUrlEncoded
     @POST("x/v2/reply/like")

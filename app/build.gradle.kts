@@ -147,8 +147,17 @@ android {
         // and the 其他缓存 list shows covers. The 1080P+ / 1080P60 tiers are
         // labelled the way the official app labels them. Version chosen by the
         // user.
-        versionCode = 38
-        versionName = "1.15.2-beta"
+        // 1.16.0-beta: 23 fixes and features — space 追番 poster ratio, DM avatar
+        // to profile, forced high-quality playback, fixed-danmaku row stacking,
+        // tap-to-copy danmaku, long-press comment copy/share, opus titles in the
+        // space feed, posted-comment body, 硬核会员 Lv6 lightning, offline delete
+        // alignment, 观看记录 stale tap and play counts, real download quality
+        // list, two-column 动态 experiment, navigation-bar inset on pushed
+        // screens, low-res-first images, buffering indicator, auto-cast, 屏蔽词
+        // one per line and a working add button, SMS cid fix, cache auto-clean,
+        // and keep-screen-on. Version chosen by the user.
+        versionCode = 39
+        versionName = "1.16.0-beta"
 
         vectorDrawables { useSupportLibrary = true }
     }

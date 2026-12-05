@@ -185,7 +185,14 @@ fun VideoRow(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "$uploaderName · ${formatCount(viewCount)}次播放",
+                // 0 means "not known yet" rather than "nobody watched it": the
+                // history rows fetch their counts after the list is on screen,
+                // and printing "0次播放" while that is in flight reads as data.
+                text = if (viewCount > 0) {
+                    "$uploaderName · ${formatCount(viewCount)}次播放"
+                } else {
+                    uploaderName
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = AppTheme.colors.onBackgroundSecondary,
                 maxLines = 1,
@@ -355,6 +362,20 @@ fun String.toSecureUrl(): String = when {
     startsWith("http://") -> "https://" + removePrefix("http://")
     contains("://") -> this
     else -> "https://i0.hdslb.com/" + removePrefix("/")
+}
+
+/**
+ * A screen-sized rendition of a picture, for the full-screen viewer.
+ *
+ * The viewer used to load the original straight away. On a phone that meant
+ * several megabytes for a picture the screen can only show at ~1080 px — slow on
+ * mobile data and pure waste for a quick look. 1080 px keeps every detail the
+ * display can resolve; 查看原图 is one tap away when it is not enough.
+ */
+fun String.toPreviewUrl(): String {
+    if (isBlank()) return this
+    val secure = toSecureUrl()
+    return if (secure.contains("@")) secure else "$secure@1080w_1080h_1c.webp"
 }
 
 /** Convenience for rendering either feed type with one card. */

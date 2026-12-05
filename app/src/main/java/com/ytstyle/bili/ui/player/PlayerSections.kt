@@ -2,6 +2,7 @@ package com.ytstyle.bili.ui.player
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -58,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,6 +73,7 @@ import com.ytstyle.bili.data.net.PgcEpisode
 import com.ytstyle.bili.data.net.Reply
 import com.ytstyle.bili.data.net.ReplyPicture
 import com.ytstyle.bili.ui.components.ImageViewer
+import com.ytstyle.bili.ui.components.CommentContextMenu
 import com.ytstyle.bili.ui.components.formatCount
 import com.ytstyle.bili.ui.components.relativeTime
 import com.ytstyle.bili.ui.components.toSecureUrl
@@ -909,6 +913,7 @@ fun CommentsSection(
  * badge for a pinned comment, and the commenter's IP location — plus reply and
  * like/dislike actions.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CommentRow(
     reply: Reply,
@@ -930,62 +935,95 @@ private fun CommentRow(
     // populated when signed in) fills in the remaining tokens.
     val emotes = (content?.emote.orEmpty()) + globalEmotes
 
+    // Long press = 复制 / 分享, the same two actions the official client puts
+    // behind a long press on a comment.
+    val context = LocalContext.current
+    var menuOpen by remember(reply.rpid) { mutableStateOf(false) }
+    val longPress: (() -> Unit)? = if (message.isBlank()) {
+        null
+    } else {
+        { menuOpen = true }
+    }
+
     if (nested) {
         // Compact form inside a thread box.
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AsyncImage(
-                    model = reply.member?.avatar.orEmpty().toSecureUrl(),
-                    contentDescription = reply.member?.uname,
-                    modifier = Modifier
-                        .size(20.dp)
-                        .clip(CircleShape)
-                        .background(AppTheme.colors.surfaceElevated)
-                        .clickable(enabled = reply.mid > 0) { onUserClick(reply.mid) },
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = reply.member?.uname.orEmpty(),
-                    color = AppTheme.colors.onBackgroundSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (isUp) {
-                    Spacer(Modifier.width(4.dp))
-                    UpBadge()
+        Box {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = longPress,
+                    )
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AsyncImage(
+                        model = reply.member?.avatar.orEmpty().toSecureUrl(),
+                        contentDescription = reply.member?.uname,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(AppTheme.colors.surfaceElevated)
+                            .clickable(enabled = reply.mid > 0) { onUserClick(reply.mid) },
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = reply.member?.uname.orEmpty(),
+                        color = AppTheme.colors.onBackgroundSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isUp) {
+                        Spacer(Modifier.width(4.dp))
+                        UpBadge()
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = relativeTime(reply.ctime),
+                        color = AppTheme.colors.onBackgroundSecondary,
+                        fontSize = 11.sp,
+                    )
                 }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = relativeTime(reply.ctime),
-                    color = AppTheme.colors.onBackgroundSecondary,
-                    fontSize = 11.sp,
+                Spacer(Modifier.height(3.dp))
+                CommentMessage(message = message, emotes = emotes)
+                if (content?.pictures.orEmpty().isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    CommentPictures(content?.pictures.orEmpty())
+                }
+                Spacer(Modifier.height(4.dp))
+                CommentActions(
+                    like = reply.like,
+                    liked = liked,
+                    disliked = disliked,
+                    onLike = onLike,
+                    onDislike = onDislike,
+                    onReply = onReply,
                 )
             }
-            Spacer(Modifier.height(3.dp))
-            CommentMessage(message = message, emotes = emotes)
-            if (content?.pictures.orEmpty().isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
-                CommentPictures(content?.pictures.orEmpty())
-            }
-            Spacer(Modifier.height(4.dp))
-            CommentActions(
-                like = reply.like,
-                liked = liked,
-                disliked = disliked,
-                onLike = onLike,
-                onDislike = onDislike,
-                onReply = onReply,
+            CommentContextMenu(
+                expanded = menuOpen,
+                onDismiss = { menuOpen = false },
+                message = message,
+                context = context,
             )
         }
         return
     }
 
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
-    ) {
+    Box {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = longPress,
+                )
+                .padding(vertical = 10.dp),
+        ) {
         // Tapping the avatar opens the commenter's space, as it does in the
         // reference client. A mid of 0 means the payload carried no author, so
         // there is nothing to open and the click is dropped.
@@ -1055,6 +1093,13 @@ private fun CommentRow(
                 onReply = onReply,
             )
         }
+        }
+        CommentContextMenu(
+            expanded = menuOpen,
+            onDismiss = { menuOpen = false },
+            message = message,
+            context = context,
+        )
     }
 }
 

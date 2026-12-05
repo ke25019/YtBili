@@ -2,6 +2,7 @@ package com.ytstyle.bili.ui.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.ytstyle.bili.data.download.CacheCleaner
 import com.ytstyle.bili.data.download.ExternalCache
 import com.ytstyle.bili.data.download.ExternalCacheSync
 import com.ytstyle.bili.data.download.ExternalScan
@@ -54,6 +55,8 @@ class SettingsViewModel @Inject constructor(
     private val shizuku: ShizukuShell,
     /** Used only to pull the account's 弹幕屏蔽词 list. */
     private val repository: BiliRepository,
+    /** Deletes 离线缓存, for both the 立即清理 button and the auto-clean. */
+    private val cacheCleaner: CacheCleaner,
 ) : ViewModel() {
 
     /**
@@ -355,6 +358,65 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun setHomeGrid(enabled: Boolean) = launch { settings.setHomeGrid(enabled) }
+
+    // ---- 1.16 experiments and storage ----
+
+    /** Experimental: two-column 动态 on a user's space. */
+    val dynamicGrid: StateFlow<Boolean> = settings.dynamicGrid
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun setDynamicGrid(enabled: Boolean) = launch { settings.setDynamicGrid(enabled) }
+
+    /** Experimental: play qualities above what the decoder list advertises. */
+    val forceQuality: StateFlow<Boolean> = settings.forceUnsupportedQuality
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun setForceQuality(enabled: Boolean) = launch { settings.setForceUnsupportedQuality(enabled) }
+
+    /** 播放时保持屏幕常亮. */
+    val keepScreenOn: StateFlow<Boolean> = settings.keepScreenOn
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun setKeepScreenOn(enabled: Boolean) = launch { settings.setKeepScreenOn(enabled) }
+
+    /** Delete downloads older than [cacheKeepDays] when the app starts. */
+    val cacheAutoClean: StateFlow<Boolean> = settings.cacheAutoClean
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun setCacheAutoClean(enabled: Boolean) = launch { settings.setCacheAutoClean(enabled) }
+
+    /** Retention window in days, 7 / 30 / 90 / 180. */
+    val cacheKeepDays: StateFlow<Int> = settings.cacheKeepDays
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 30)
+
+    fun setCacheKeepDays(days: Int) = launch { settings.setCacheKeepDays(days) }
+
+    /** Result of 立即清理, shown under the button. */
+    private val _cacheCleanMessage = MutableStateFlow<String?>(null)
+    val cacheCleanMessage: StateFlow<String?> = _cacheCleanMessage.asStateFlow()
+
+    /**
+     * Deletes every finished download now.
+     *
+     * Runs on the same index the 我的缓存 list renders, so the rows disappear as
+     * it goes; a failed delete is counted and reported instead of being swallowed.
+     */
+    fun clearAllDownloads() {
+        _cacheCleanMessage.value = null
+        viewModelScope.launch {
+            val result = runCatching { cacheCleaner.clearAll() }.getOrNull()
+            _cacheCleanMessage.value = when {
+                result == null -> "清理失败"
+                result.second > 0 -> "已清理 ${result.first} 个缓存，${result.second} 个删除失败"
+                result.first == 0 -> "没有可清理的缓存"
+                else -> "已清理 ${result.first} 个缓存"
+            }
+        }
+    }
+
+    /** Total bytes currently taken by downloads, for the line above the button. */
+    val cacheSize: StateFlow<Long> = cacheCleaner.sizeFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
 
     /**
      * Signs out.

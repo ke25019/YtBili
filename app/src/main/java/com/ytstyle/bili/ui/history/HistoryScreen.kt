@@ -21,7 +21,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -29,6 +33,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ytstyle.bili.ui.components.VideoRow
 import com.ytstyle.bili.ui.theme.YtColors
+import kotlinx.coroutines.delay
 
 @Composable
 fun HistoryScreen(
@@ -37,6 +42,17 @@ fun HistoryScreen(
     viewModel: HistoryViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+
+    // The tap that opens this screen must not also open a video. Navigation is
+    // committed on the same frame the destination is first composed, and the
+    // finger's release could otherwise land on the row underneath it — which is
+    // exactly "首次点进观看记录后直接退出，再点一次就直接进了视频". The rows stay
+    // inert for a beat, the same guard the 私信 @ list uses.
+    var interactive by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(350)
+        interactive = true
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(AppTheme.colors.background)) {
         SimpleTopBar(title = "观看记录", onBack = onBack)
@@ -65,11 +81,13 @@ fun HistoryScreen(
                         title = item.title,
                         thumbnailUrl = item.cover,
                         uploaderName = item.author_name,
-                        viewCount = 0,
+                        // 0 while the count is still being fetched; VideoRow
+                        // hides the line rather than printing "0播放".
+                        viewCount = state.viewCounts[item.playableBvid] ?: 0,
                         durationSeconds = item.duration,
                         onClick = {
                             val bvid = item.playableBvid
-                            if (bvid.isNotEmpty()) onVideoClick(bvid)
+                            if (interactive && bvid.isNotEmpty()) onVideoClick(bvid)
                         },
                     )
                 }

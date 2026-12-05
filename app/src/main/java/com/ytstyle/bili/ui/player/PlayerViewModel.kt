@@ -151,6 +151,12 @@ data class PlayerUiState(
     val notice: String? = null,
     /** Danmaku appearance, mirroring the settings store. */
     val danmakuConfig: DanmakuConfig = DanmakuConfig(),
+
+    /** 「播放时保持屏幕常亮」, mirrored from 设置 → 播放设置. */
+    val keepScreenOn: Boolean = false,
+
+    /** 实验性: 强行播放超出设备支持的画质. */
+    val forceQuality: Boolean = false,
     /**
      * 弹幕过滤 values the settings sheet edits.
      *
@@ -376,6 +382,9 @@ class PlayerViewModel @Inject constructor(
     /** Last position handed to the progress endpoint, for the throttle. */
     private var lastReportedMs = 0L
 
+    /** Codec strings already attempted by [retryWithAlternateCodec]. */
+    private var triedCodecs: Set<String> = emptySet()
+
     init {
         // 回复我的 / @我 hand the exact comment over before navigating. It is
         // consumed even when the bvid does not match, so a stale hand-off can
@@ -388,6 +397,27 @@ class PlayerViewModel @Inject constructor(
         observeAutoplay()
         observeSession()
         observePrivileges()
+        observeWakeLock()
+    }
+
+    /**
+     * Mirrors 「播放时保持屏幕常亮」.
+     *
+     * The screen is actually held awake by the player view, not here: this only
+     * publishes the preference, so toggling it in 设置 while a video plays takes
+     * effect without reopening the player.
+     */
+    private fun observeWakeLock() {
+        viewModelScope.launch {
+            settings.keepScreenOn.collect { enabled ->
+                _state.update { it.copy(keepScreenOn = enabled) }
+            }
+        }
+        viewModelScope.launch {
+            settings.forceUnsupportedQuality.collect { enabled ->
+                _state.update { it.copy(forceQuality = enabled) }
+            }
+        }
     }
 
     /**
@@ -1059,7 +1089,8 @@ class PlayerViewModel @Inject constructor(
                 // user asked for efficiency.
                 val wanted = data.quality.takeIf { it > 0 } ?: _state.value.currentQuality.qn
                 val preferAvc = settings.preferAvc.first()
-                val video = pickVideoTrack(dash?.video, wanted, preferAvc)
+                val force = settings.forceUnsupportedQuality.first()
+                val video = pickVideoTrack(dash?.video, wanted, preferAvc, force)
                 val audio = pickAudio(dash?.audio)
 
                 // The quality list is intersected with what the payload says is
@@ -1107,17 +1138,60 @@ class PlayerViewModel @Inject constructor(
         tracks: List<DashTrack>?,
         wanted: Int,
         preferAvc: Boolean,
+        /**
+         * 实验性: ignore the decoder's size limits.
+         *
+         * The capability list under-reports what a device can do (a software
+         * HEVC decoder often plays 4K that `MediaCodecList` says is too large),
+         * so with the switch on every variant stays in the pool and the highest
+         * bitrate wins. A real decoder failure falls back through the other
+         * codecs via [retryWithAlternateCodec] instead of being hidden up front.
+         */
+        force: Boolean = false,
     ): DashTrack? {
         if (tracks.isNullOrEmpty()) return null
         val tier = tracks.filter { it.id == wanted }.ifEmpty { tracks }
-        val playable = tier.filter { VideoCapabilities.canDecode(it) }
-        val pool = playable.ifEmpty { tier }
+        val playable = if (force) tier else tier.filter { VideoCapabilities.canDecode(it) }
+        val pool = if (force) tier else playable.ifEmpty { tier }
         return pool.sortedWith(
             compareBy<DashTrack> { track ->
                 val rank = VideoCapabilities.rank(track.codecs)
                 if (preferAvc) rank else -rank
             }.thenByDescending { it.bandwidth },
         ).firstOrNull()
+    }
+
+    /**
+     * 实验性: retries the current tier on a *different codec*.
+     *
+     * Only reachable through 强行播放超出设备支持的画质. A 4K AV1 track the
+     * hardware decoder rejects may play as HEVC or AVC, so instead of stopping
+     * on `ERROR_CODE_DECODING_FAILED` the player walks the remaining variants of
+     * the same quality. Returns false once they are all exhausted, which is when
+     * the error is worth showing.
+     */
+    fun retryWithAlternateCodec(): Boolean {
+        val current = _state.value.videoTrack ?: return false
+        val data = _state.value.playData ?: return false
+        val tracks = data.dash?.video.orEmpty()
+        if (tracks.isEmpty()) return false
+        val tried = triedCodecs.toMutableSet().apply { add(current.codecs) }
+        triedCodecs = tried
+        val next = tracks
+            .filter { it.id == current.id && it.codecs !in tried && it.baseUrl.isNotBlank() }
+            .maxByOrNull { it.bandwidth }
+            ?: return false
+        mirrorIndex = 0
+        _state.update {
+            it.copy(
+                videoTrack = next.copy(
+                    baseUrl = next.baseUrl,
+                    backupUrl = next.backupUrl,
+                ),
+                error = null,
+            )
+        }
+        return true
     }
 
     /**
@@ -1145,6 +1219,9 @@ class PlayerViewModel @Inject constructor(
      */
     private suspend fun initialQuality(): Quality {
         val preferred = Quality.fromQn(settings.defaultQuality.first())
+        // 强行播放 lets a quality the panel cannot show through untouched: the
+        // point of the experiment is to try, not to be capped on the way in.
+        if (settings.forceUnsupportedQuality.first()) return preferred
         if (!settings.autoQualityByScreen.first()) return preferred
         val screen = VideoCapabilities.screenShortSide(appContext)
         if (preferred.height <= screen) return preferred

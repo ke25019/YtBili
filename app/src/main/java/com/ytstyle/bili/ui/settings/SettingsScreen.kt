@@ -51,6 +51,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.ytstyle.bili.ui.components.toSecureUrl
+import com.ytstyle.bili.ui.download.formatBytes
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -172,6 +173,13 @@ fun SettingsScreen(
     val externalMode by viewModel.externalMode.collectAsStateWithLifecycle()
     val shizuku by viewModel.shizukuState.collectAsStateWithLifecycle()
     val homeAutoRefresh by viewModel.homeAutoRefresh.collectAsStateWithLifecycle()
+    val dynamicGrid by viewModel.dynamicGrid.collectAsStateWithLifecycle()
+    val forceQuality by viewModel.forceQuality.collectAsStateWithLifecycle()
+    val keepScreenOn by viewModel.keepScreenOn.collectAsStateWithLifecycle()
+    val cacheAutoClean by viewModel.cacheAutoClean.collectAsStateWithLifecycle()
+    val cacheKeepDays by viewModel.cacheKeepDays.collectAsStateWithLifecycle()
+    val cacheCleanMessage by viewModel.cacheCleanMessage.collectAsStateWithLifecycle()
+    val cacheSize by viewModel.cacheSize.collectAsStateWithLifecycle()
 
     // Sampled when the page opens: the user is here to change a preference, and
     // a live subscription would only add a moving label to a settings screen.
@@ -249,6 +257,61 @@ fun SettingsScreen(
 
                 SettingsPage.OfflineCache -> {
                     SectionTitle("离线缓存")
+
+                    // 自动清理 and 手动清理 sit above the import options: they act
+                    // on this app's own downloads, which is the part the user can
+                    // always free up, whereas reading another client's cache is
+                    // the optional extra below.
+                    SwitchRow(
+                        "自动清理旧缓存",
+                        "打开应用时删除超过保留天数的缓存",
+                        cacheAutoClean,
+                        viewModel::setCacheAutoClean,
+                    )
+                    if (cacheAutoClean) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "保留最近",
+                            color = AppTheme.colors.onBackgroundSecondary,
+                            fontSize = 12.sp,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(7, 30, 90, 180).forEach { days ->
+                                PickChip(
+                                    label = "$days 天",
+                                    selected = cacheKeepDays == days,
+                                    onClick = { viewModel.setCacheKeepDays(days) },
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "已缓存 ${formatBytes(cacheSize)}",
+                        color = AppTheme.colors.onBackgroundSecondary,
+                        fontSize = 12.sp,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "立即清理全部缓存",
+                        color = YtColors.Red,
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { viewModel.clearAllDownloads() }
+                            .padding(vertical = 6.dp),
+                    )
+                    cacheCleanMessage?.let { message ->
+                        Text(
+                            text = message,
+                            color = AppTheme.colors.onBackgroundSecondary,
+                            fontSize = 11.sp,
+                        )
+                    }
+
+                    Spacer(Modifier.height(18.dp))
+                    SectionTitle("读取官方客户端缓存")
                     SwitchRow(
                         "读取其他客户端的缓存",
                         "把官方客户端已缓存的视频列进「我的缓存」，可直接播放",
@@ -330,6 +393,25 @@ fun SettingsScreen(
                         homeAutoRefresh,
                         viewModel::setHomeAutoRefresh,
                     )
+
+                    Spacer(Modifier.height(16.dp))
+                    SectionTitle("个人主页")
+                    SwitchRow(
+                        "动态图文双列显示",
+                        "个人主页的「动态」改为两列卡片，一屏看到更多图文",
+                        dynamicGrid,
+                        viewModel::setDynamicGrid,
+                    )
+
+                    Spacer(Modifier.height(16.dp))
+                    SectionTitle("播放器")
+                    SwitchRow(
+                        "强行播放超出设备支持的画质",
+                        "忽略解码器上报的分辨率上限，按实际码率选流；" +
+                            "解码失败时自动换用其它编码重试，仍可能卡顿或黑屏",
+                        forceQuality,
+                        viewModel::setForceQuality,
+                    )
                 }
 
                 SettingsPage.HomeFeed -> {
@@ -381,6 +463,14 @@ fun SettingsScreen(
                 SettingsPage.PlaybackOptions -> {
                     SectionTitle("播放选项")
                     SwitchRow("默认开启弹幕", "进入播放页是否显示弹幕", danmakuEnabled, viewModel::setDanmakuEnabled)
+
+                    Spacer(Modifier.height(6.dp))
+                    SwitchRow(
+                        "播放时阻止自动息屏",
+                        "视频播放期间保持屏幕常亮，暂停或退出后恢复系统设置",
+                        keepScreenOn,
+                        viewModel::setKeepScreenOn,
+                    )
 
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -989,6 +1079,21 @@ private fun PickRow(label: String, selected: Boolean, onClick: () -> Unit) {
             )
         }
     }
+}
+
+/** A compact chip for short numeric choices (缓存保留天数). */
+@Composable
+private fun PickChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        text = label,
+        color = if (selected) Color.White else AppTheme.colors.onBackground,
+        fontSize = 13.sp,
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) YtColors.Red else AppTheme.colors.chipBackground)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+    )
 }
 
 @Composable

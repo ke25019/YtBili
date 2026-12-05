@@ -33,7 +33,10 @@ import com.ytstyle.bili.data.net.DynamicActionApi
 import com.ytstyle.bili.data.net.DynamicThumbBody
 import com.ytstyle.bili.data.net.RecommendItem
 import com.ytstyle.bili.data.net.Reply
+import com.ytstyle.bili.data.net.ReplyAddResult
+import com.ytstyle.bili.data.net.ReplyContent
 import com.ytstyle.bili.data.net.ReplyListData
+import com.ytstyle.bili.data.net.ReplyMember
 import com.ytstyle.bili.data.net.SearchResultData
 import com.ytstyle.bili.data.net.SpaceVideoList
 import com.ytstyle.bili.data.net.VcDynamicApi
@@ -763,14 +766,62 @@ class BiliRepository @Inject constructor(
          */
         type: Int = 1,
     ): Result<Reply> = withCsrf { csrf ->
-        api.addReply(
-            oid = oid,
-            type = type,
-            message = message,
-            root = root.takeIf { it > 0 },
-            parent = parent.takeIf { it > 0 },
-            csrf = csrf,
-        ).toResult()
+        when (
+            val posted = api.addReply(
+                oid = oid,
+                type = type,
+                message = message,
+                root = root.takeIf { it > 0 },
+                parent = parent.takeIf { it > 0 },
+                csrf = csrf,
+            ).toResult()
+        ) {
+            is Result.Err -> posted
+            is Result.Ok -> Result.Ok(
+                posted.value.toReply(
+                    fallbackText = message,
+                    fallbackMid = session.midFlow.first(),
+                    fallbackName = session.unameFlow.first(),
+                    fallbackFace = session.faceFlow.first(),
+                ),
+            )
+        }
+    }
+
+    /**
+     * Turns `/x/v2/reply/add`'s ack into something the comment list can show.
+     *
+     * The endpoint is inconsistent about how much it echoes back: usually the
+     * full object under `reply`, sometimes only `rpid`. Either way the caller
+     * shows the comment immediately, so a missing body, timestamp or author is
+     * filled from what the request already knew — the text the user just typed
+     * and the signed-in account — instead of rendering an empty bubble dated
+     * 1970 (the "评论已发送 but nothing visible until re-enter" bug).
+     */
+    private fun ReplyAddResult.toReply(
+        fallbackText: String,
+        fallbackMid: Long,
+        fallbackName: String,
+        fallbackFace: String,
+    ): Reply {
+        val id = rpid.takeIf { it > 0 } ?: reply?.rpid ?: 0L
+        val base = reply ?: Reply(rpid = id)
+        val stamped = base.copy(
+            rpid = id,
+            root = if (base.root > 0) base.root else root,
+            parent = if (base.parent > 0) base.parent else parent,
+            ctime = base.ctime.takeIf { it > 0 } ?: (System.currentTimeMillis() / 1000L),
+            content = base.content?.takeIf { it.message.isNotBlank() }
+                ?: ReplyContent(message = fallbackText),
+            member = base.member?.takeIf { it.uname.isNotBlank() }
+                ?: ReplyMember(
+                    mid = fallbackMid.toString(),
+                    uname = fallbackName,
+                    avatar = fallbackFace,
+                ),
+            mid = if (base.mid > 0) base.mid else fallbackMid,
+        )
+        return stamped
     }
 
     suspend fun likeReply(oid: Long, rpid: Long, liked: Boolean): Result<Unit> =

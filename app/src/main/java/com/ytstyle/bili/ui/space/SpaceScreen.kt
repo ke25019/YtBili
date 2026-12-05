@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Verified
@@ -86,9 +87,6 @@ private const val HomeVideoPreview = 6
 private const val HomeFolderPreview = 4
 private const val HomeIllustratedPreview = 4
 private const val HomeBangumiPreview = 6
-
-/** Cover height for one 追番 card; the grid is three across. */
-private val BangumiCoverHeight = 104.dp
 
 /**
  * A user's space, laid out like Bilibili's own: banner, overlapping avatar,
@@ -356,6 +354,11 @@ private fun SpaceBody(
             SpaceTab.Dynamics -> item {
                 if (state.dynamics.isEmpty()) {
                     EmptyHint("暂无公开动态")
+                } else if (state.dynamicGrid) {
+                    // Experimental: the same posts as cards, two across. Text
+                    // only posts keep their words; posts with a picture show
+                    // the cover above them.
+                    DynamicsGrid(state.dynamics, onVideoClick, onOpenDetail)
                 } else {
                     DynamicsList(state.dynamics, onVideoClick, onOpenDetail)
                 }
@@ -508,7 +511,7 @@ private fun SpaceHeader(
                 }
                 if (profile.level > 0) {
                     Spacer(Modifier.width(6.dp))
-                    LevelBadge(profile.level)
+                    LevelBadge(profile.level, senior = profile.isSeniorMember)
                 }
                 if ((profile.vip?.status ?: 0) == 1) {
                     Spacer(Modifier.width(6.dp))
@@ -651,18 +654,39 @@ private fun StatColumn(value: Long?, label: String, onClick: (() -> Unit)? = nul
     }
 }
 
+/**
+ * The Lv badge, with the lightning mark 硬核会员 (senior member) carries.
+ *
+ * A plain Lv6 and a 硬核会员 Lv6 look identical in Bilibili's own palette, and
+ * the difference matters — the lightning is the only badge on the profile that
+ * says the account passed the hardcore-question exam. `is_senior_member` comes
+ * from `acc/info`, so no extra request is needed.
+ */
 @Composable
-private fun LevelBadge(level: Int) {
-    Text(
-        text = "Lv$level",
-        color = Color.White,
-        fontSize = 9.sp,
-        fontWeight = FontWeight.Bold,
+private fun LevelBadge(level: Int, senior: Boolean = false) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .clip(RoundedCornerShape(3.dp))
             .background(YtColors.Red)
             .padding(horizontal = 4.dp, vertical = 1.dp),
-    )
+    ) {
+        if (senior && level >= 6) {
+            Icon(
+                imageVector = Icons.Filled.Bolt,
+                contentDescription = "硬核会员",
+                tint = Color.White,
+                modifier = Modifier.size(9.dp),
+            )
+            Spacer(Modifier.width(1.dp))
+        }
+        Text(
+            text = "Lv$level",
+            color = Color.White,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Bold,
+        )
+    }
 }
 
 @Composable
@@ -1075,7 +1099,12 @@ private fun IllustratedRow(entries: List<DynamicEntry>, onOpenDetail: (DynamicEn
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = entry.text.ifBlank { entry.authorName },
+                            // A 图文 post's headline lives in `opus.title`; the
+                            // body is the fallback, and the author name is the
+                            // last resort so a card is never blank.
+                            text = entry.articleTitle
+                                .ifBlank { entry.text }
+                                .ifBlank { entry.authorName },
                             color = AppTheme.colors.onBackground,
                             fontSize = 13.sp,
                             lineHeight = 17.sp,
@@ -1114,6 +1143,11 @@ private fun SpaceLikedVideo.toSpaceVideo() = SpaceVideo(
  * Tapping one opens it in the player. The player treats an `ss…` id as a 番剧
  * (see `PlayerViewModel.isPgcRequest`), so the season itself is enough — no
  * separate PGC route is needed.
+ *
+ * The cover box is 3:4, the shape of a 番剧 poster, and the image is scaled to
+ * *fit* rather than cropped: the previous fixed 104 dp height cropped a
+ * portrait poster into a letterbox slice, which is why the artwork never showed
+ * in full.
  */
 @Composable
 private fun BangumiGrid(items: List<SpaceBangumi>, onBangumiClick: (SpaceBangumi) -> Unit) {
@@ -1133,14 +1167,14 @@ private fun BangumiGrid(items: List<SpaceBangumi>, onBangumiClick: (SpaceBangumi
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(BangumiCoverHeight)
+                                .aspectRatio(3f / 4f)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(AppTheme.colors.surfaceElevated),
                         ) {
                             AsyncImage(
                                 model = item.cover.toThumbUrl(),
                                 contentDescription = item.title,
-                                contentScale = ContentScale.Crop,
+                                contentScale = ContentScale.Fit,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -1165,6 +1199,106 @@ private fun BangumiGrid(items: List<SpaceBangumi>, onBangumiClick: (SpaceBangumi
                     }
                 }
                 repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+/**
+ * The 动态 tab as a two-column grid (实验性功能).
+ *
+ * Each card carries its first picture — or the video cover — above the text, so
+ * a 图文 post reads like a preview rather than a line of text with a thumbnail.
+ * A post with no picture at all still becomes a card, with its words alone:
+ * dropping those would hide text-only posts from the grid entirely.
+ */
+@Composable
+private fun DynamicsGrid(
+    entries: List<DynamicEntry>,
+    onVideoClick: (String) -> Unit,
+    onOpenDetail: (DynamicEntry) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        entries.chunked(2).forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                rowItems.forEach { entry ->
+                    val cover = entry.imageUrls.firstOrNull()
+                        ?: entry.videoCover.takeIf { it.isNotBlank() }
+                        ?: entry.articleCover.takeIf { it.isNotBlank() }
+                        ?: entry.liveCover.takeIf { it.isNotBlank() }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(bottom = 12.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(AppTheme.colors.surface)
+                            .clickable {
+                                if (entry.videoBvid.isNotEmpty()) {
+                                    onVideoClick(entry.videoBvid)
+                                } else {
+                                    onOpenDetail(entry)
+                                }
+                            }
+                            .padding(bottom = 8.dp),
+                    ) {
+                        if (!cover.isNullOrBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(16f / 9f)
+                                    .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
+                                    .background(AppTheme.colors.surfaceElevated),
+                            ) {
+                                AsyncImage(
+                                    model = cover.toThumbUrl(),
+                                    contentDescription = entry.articleTitle,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                if (entry.videoDurationLabel.isNotBlank()) {
+                                    Tag(
+                                        text = entry.videoDurationLabel,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(4.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = entry.articleTitle
+                                .ifBlank { entry.text }
+                                .ifBlank { entry.videoTitle }
+                                .ifBlank { entry.authorName },
+                            color = AppTheme.colors.onBackground,
+                            fontSize = 13.sp,
+                            lineHeight = 17.sp,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = buildString {
+                                append(entry.pubTimeLabel)
+                                if (entry.likeCount > 0) {
+                                    if (isNotEmpty()) append(" · ")
+                                    append("${formatCount(entry.likeCount)} 赞")
+                                }
+                            },
+                            color = AppTheme.colors.onBackgroundSecondary,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                        )
+                    }
+                }
+                if (rowItems.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }
@@ -1203,7 +1337,9 @@ private fun DynamicsList(
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        text = entry.text.ifBlank { entry.videoTitle },
+                        text = entry.text
+                            .ifBlank { entry.articleTitle }
+                            .ifBlank { entry.videoTitle },
                         color = AppTheme.colors.onBackground,
                         fontSize = 13.sp,
                         lineHeight = 18.sp,

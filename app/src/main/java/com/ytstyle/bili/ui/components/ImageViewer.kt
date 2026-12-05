@@ -90,6 +90,15 @@ fun ImageViewer(
     var offset by remember { mutableStateOf(Offset.Zero) }
     var menuOpen by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    /**
+     * Whether the full-resolution file has been asked for.
+     *
+     * The viewer opens on a ~1080 px rendition, which is a fraction of the bytes
+     * of the original and indistinguishable at screen size — the same trade the
+     * official client makes. 查看原图 swaps in the untouched file for zooming,
+     * saving and sharing.
+     */
+    var original by remember(index) { mutableStateOf(false) }
 
     // A new image starts un-zoomed; carrying the previous zoom over reads as a
     // bug rather than a preference.
@@ -99,11 +108,15 @@ fun ImageViewer(
         menuOpen = false
     }
 
+    val rawUrl = urls[index]
+    // Saving and sharing pull the bytes the user is actually looking at.
+    val effectiveUrl = if (original) rawUrl.toSecureUrl() else rawUrl.toPreviewUrl()
+
     fun withBitmap(action: (Bitmap) -> Unit) {
         if (busy) return
         busy = true
         scope.launch {
-            val bitmap = loadBitmap(context, urls[index])
+            val bitmap = loadBitmap(context, effectiveUrl)
             busy = false
             menuOpen = false
             if (bitmap == null) {
@@ -143,7 +156,7 @@ fun ImageViewer(
                 },
         ) {
             AsyncImage(
-                model = urls[index].toSecureUrl(),
+                model = effectiveUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
@@ -162,6 +175,23 @@ fun ImageViewer(
                         }
                     },
             )
+
+            // 查看原图: off until asked, because the preview is already sharp at
+            // the screen's own resolution and the original can be many megabytes.
+            if (!original) {
+                Text(
+                    text = "查看原图",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(12.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0x66000000))
+                        .clickable { original = true }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
 
             // Close.
             Box(

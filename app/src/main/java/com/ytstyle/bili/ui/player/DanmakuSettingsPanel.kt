@@ -12,8 +12,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SliderDefaults
@@ -21,7 +26,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ytstyle.bili.ui.components.CompactSlider
@@ -202,41 +207,108 @@ fun DanmakuSettingsPanel(
         Box(Modifier.fillMaxWidth().height(0.5.dp).background(dividerColor))
         Spacer(Modifier.height(10.dp))
 
-        // 屏蔽词. One word per line; `/…/` is a regular expression — the same
-        // two forms Bilibili's own 屏蔽词 accepts.
+        // 屏蔽词. An explicit 添加 button rather than a "type and hope" field:
+        // the previous build committed the text from a 400 ms debounce, so
+        // typing a word and closing the sheet (or the player) lost it, which
+        // read as "输入屏蔽词之后无法提交". `/…/` is a regular expression — the
+        // same two forms Bilibili's own 屏蔽词 accepts.
         Text(text = "弹幕屏蔽词", color = labelColor, fontSize = 13.sp)
         Spacer(Modifier.height(6.dp))
-        // Typed locally and committed after a pause: writing DataStore on every
-        // keystroke redrew the filter (and the whole player state) per character.
-        var draft by remember(keywords) { mutableStateOf(keywords) }
-        LaunchedEffect(draft) {
-            kotlinx.coroutines.delay(400)
-            if (draft != keywords) onKeywords(draft)
+        val words = remember(keywords) {
+            keywords.lines().map { it.trim() }.filter { it.isNotEmpty() }
         }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (onDark) Color(0x22FFFFFF) else AppTheme.colors.chipBackground)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-        ) {
-            if (draft.isEmpty()) {
-                Text(
-                    text = "一行一个词；/…/ 表示正则",
-                    color = if (onDark) Color(0x66FFFFFF) else AppTheme.colors.onBackgroundSecondary,
-                    fontSize = 12.sp,
+        var draft by remember { mutableStateOf("") }
+        fun commitWords(next: List<String>) = onKeywords(next.joinToString("\n"))
+        fun addDraft() {
+            val word = draft.trim()
+            if (word.isEmpty()) return
+            if (word !in words) commitWords(words + word)
+            draft = ""
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (onDark) Color(0x22FFFFFF) else AppTheme.colors.chipBackground)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                if (draft.isEmpty()) {
+                    Text(
+                        text = "输入要屏蔽的词，/…/ 表示正则",
+                        color = if (onDark) Color(0x66FFFFFF) else AppTheme.colors.onBackgroundSecondary,
+                        fontSize = 12.sp,
+                    )
+                }
+                BasicTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = if (onDark) Color.White else AppTheme.colors.onBackground,
+                        fontSize = 12.sp,
+                    ),
+                    cursorBrush = SolidColor(YtColors.Red),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { addDraft() }),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-            BasicTextField(
-                value = draft,
-                onValueChange = { draft = it },
-                textStyle = TextStyle(
-                    color = if (onDark) Color.White else AppTheme.colors.onBackground,
-                    fontSize = 12.sp,
-                ),
-                cursorBrush = SolidColor(YtColors.Red),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "添加",
+                color = if (draft.isBlank()) {
+                    if (onDark) Color(0x55FFFFFF) else AppTheme.colors.onBackgroundSecondary
+                } else {
+                    YtColors.Red
+                },
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = draft.isNotBlank()) { addDraft() }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
             )
+        }
+        Spacer(Modifier.height(6.dp))
+        if (words.isEmpty()) {
+            Text(
+                text = "还没有屏蔽词",
+                color = if (onDark) Color(0x66FFFFFF) else AppTheme.colors.onBackgroundSecondary,
+                fontSize = 11.sp,
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 150.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (onDark) Color(0x22FFFFFF) else AppTheme.colors.chipBackground)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                // One word per line, each removable: the list used to be a flat
+                // string that had to be edited by hand to drop an entry.
+                words.forEach { word ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = word,
+                            color = if (onDark) Color(0xCCFFFFFF) else AppTheme.colors.onBackground,
+                            fontSize = 12.sp,
+                            modifier = Modifier.weight(1f).padding(vertical = 4.dp),
+                        )
+                        Text(
+                            text = "删除",
+                            color = if (onDark) Color(0xAAFFFFFF) else AppTheme.colors.onBackgroundSecondary,
+                            fontSize = 11.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { commitWords(words - word) }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
         }
 
         Spacer(Modifier.height(8.dp))
@@ -295,21 +367,28 @@ fun DanmakuSettingsPanel(
         }
         if (showSyncedWords && syncedWords.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(max = 180.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (onDark) Color(0x22FFFFFF) else AppTheme.colors.chipBackground)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
             ) {
-                Text(
-                    // The account's own list, read-only: it is replaced on the
-                    // next sync, so editing it here would be lost.
-                    text = syncedWords.joinToString("、"),
-                    color = if (onDark) Color(0xCCFFFFFF) else AppTheme.colors.onBackground,
-                    fontSize = 11.sp,
-                    lineHeight = 17.sp,
-                )
+                // One entry per line: reading a long list back as a single
+                // comma-joined paragraph was unreadable.
+                syncedWords.forEach { word ->
+                    Text(
+                        // The account's own list, read-only: it is replaced on
+                        // the next sync, so editing it here would be lost.
+                        text = word,
+                        color = if (onDark) Color(0xCCFFFFFF) else AppTheme.colors.onBackground,
+                        fontSize = 11.sp,
+                        lineHeight = 17.sp,
+                        modifier = Modifier.padding(vertical = 1.dp),
+                    )
+                }
             }
         }
     }

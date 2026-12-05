@@ -630,13 +630,16 @@ internal fun MessageAvatar(
     url: String,
     size: Dp = 44.dp,
     fallback: String = "消",
+    /** Set to make the avatar a tap target, e.g. "open this person's space". */
+    onClick: (() -> Unit)? = null,
 ) {
     val secure = url.toSecureUrl()
     Box(
         modifier = Modifier
             .size(size)
             .clip(CircleShape)
-            .background(AppTheme.colors.surfaceElevated),
+            .background(AppTheme.colors.surfaceElevated)
+            .let { base -> if (onClick != null) base.clickable(onClick = onClick) else base },
         contentAlignment = Alignment.Center,
     ) {
         if (secure.isNotBlank()) {

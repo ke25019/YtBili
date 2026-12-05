@@ -60,6 +60,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -81,6 +82,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -105,7 +107,9 @@ import com.ytstyle.bili.data.log.AppLog
 import com.ytstyle.bili.data.net.PgcEpisode
 import com.ytstyle.bili.data.net.Reply
 import com.ytstyle.bili.ui.PipState
+import com.ytstyle.bili.data.cast.CastTargetStore
 import com.ytstyle.bili.ui.cast.CastDialog
+import com.ytstyle.bili.ui.cast.CastViewModel
 import com.ytstyle.bili.ui.components.CompactSlider
 import com.ytstyle.bili.ui.components.SystemBarIcons
 import com.ytstyle.bili.ui.components.SystemBarsState
@@ -202,6 +206,17 @@ fun PlayerScreen(
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var isPlaying by remember { mutableStateOf(false) }
+    /**
+     * True while the player is waiting for data.
+     *
+     * A stall used to look exactly like a paused video: the picture froze and
+     * nothing said whether it would come back. The overlay drawn from this flag
+     * is what turns a network hiccup into "缓冲中", and playback resumes by
+     * itself once [isBuffering] clears because `playWhenReady` was never touched.
+     */
+    var isBuffering by remember { mutableStateOf(false) }
+    /** How much of the file is buffered, 0–1, for the progress bar. */
+    var bufferedFraction by remember { mutableFloatStateOf(0f) }
     var isFullscreen by remember { mutableStateOf(false) }
     /**
      * Set by the landscape exit arrow: keep the window portrait until the phone
@@ -261,6 +276,33 @@ fun PlayerScreen(
     var tab by remember { mutableStateOf(PlayerTab.Intro) }
     /** Whether the 投屏 device sheet is open. */
     var castOpen by remember { mutableStateOf(false) }
+
+    // Auto-cast. Once a renderer is connected from the home header, opening a
+    // video sends it straight there and shows the sheet so the state (and 停止
+    // 投屏) is visible. The manual cast button still works and can retarget a
+    // single video.
+    val castViewModel: CastViewModel = androidx.hilt.navigation.compose.hiltViewModel()
+    var autoCastDone by remember(state.contentKey) { mutableStateOf(false) }
+    LaunchedEffect(state.castUrl, state.contentKey) {
+        val target = CastTargetStore.renderer ?: return@LaunchedEffect
+        val url = state.castUrl.orEmpty()
+        if (url.isBlank()) {
+            // The progressive single-file stream is what a renderer can play; it
+            // is resolved on demand, so ask for it as soon as a target exists.
+            if (!autoCastDone && !state.isResolvingCast) viewModel.ensureCastSource()
+            return@LaunchedEffect
+        }
+        if (autoCastDone) return@LaunchedEffect
+        if (castViewModel.state.value.isCasting) return@LaunchedEffect
+        autoCastDone = true
+        castOpen = true
+        castViewModel.cast(
+            renderer = target,
+            sourceUrl = url,
+            title = state.detail?.title.orEmpty(),
+            headers = mediaHeaders(state.mediaCookie),
+        )
+    }
 
     /** Any tap on a control counts as activity and re-arms the hide timer. */
     val onInteract: () -> Unit = {
@@ -416,6 +458,16 @@ fun PlayerScreen(
      */
     BackHandler(enabled = isFullscreen) { isFullscreen = false }
 
+    // 播放时保持屏幕常亮. Set on the view rather than as a window flag so it is
+    // cleared with the composition — a leaked FLAG_KEEP_SCREEN_ON would keep the
+    // whole app awake after the player is gone.
+    val screenView = LocalView.current
+    val holdScreenAwake = state.keepScreenOn && isPlaying
+    DisposableEffect(holdScreenAwake) {
+        screenView.keepScreenOn = holdScreenAwake
+        onDispose { screenView.keepScreenOn = false }
+    }
+
     // System back outside fullscreen uses the same teardown as the in-app arrow,
     // so the picture cannot outlive the screen on the way back to 首页. PiP is
     // excluded: there back belongs to the system, which closes the little window.
@@ -429,6 +481,11 @@ fun PlayerScreen(
                 // pick the video up elsewhere, so the position goes up straight
                 // away rather than waiting for the next throttled report.
                 if (!playing) viewModel.reportProgress(force = true)
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == androidx.media3.common.Player.STATE_BUFFERING
+                if (!isBuffering) bufferedFraction = 0f
             }
 
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
@@ -461,6 +518,19 @@ fun PlayerScreen(
                     error.errorCode ==
                     androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
                 if (retryable) viewModel.retryWithBackup()
+
+                // 强行播放: a decoder that rejected one variant may still play
+                // the same quality as another codec, so walk them before
+                // surfacing the failure.
+                val decodingFailed = error.errorCode ==
+                    androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                    error.errorCode ==
+                    androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                    error.errorCode ==
+                    androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+                if (decodingFailed && state.forceQuality && viewModel.retryWithAlternateCodec()) {
+                    AppLog.w("player", "forced quality: retrying with another codec")
+                }
             }
         }
         exoPlayer.addListener(listener)
@@ -490,6 +560,20 @@ fun PlayerScreen(
             durationMs = exoPlayer.duration.coerceAtLeast(0L)
             viewModel.onPositionChanged(positionMs)
             kotlinx.coroutines.delay(100)
+        }
+    }
+
+    // The buffer percentage only moves while the player is stalled, so this
+    // loop runs exactly then and stops as soon as playback resumes.
+    LaunchedEffect(isBuffering) {
+        while (isBuffering) {
+            val total = exoPlayer.duration
+            bufferedFraction = if (total > 0) {
+                (exoPlayer.bufferedPosition.toFloat() / total).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            kotlinx.coroutines.delay(250)
         }
     }
 
@@ -641,6 +725,8 @@ fun PlayerScreen(
             positionMs = positionMs,
             durationMs = durationMs,
             isPlaying = isPlaying,
+            isBuffering = isBuffering,
+            bufferedFraction = bufferedFraction,
             isFullscreen = landscape,
             inPip = false,
             controlsVisible = chromeVisible,
@@ -1460,6 +1546,10 @@ private fun PlayerSurface(
     positionMs: Long,
     durationMs: Long,
     isPlaying: Boolean,
+    /** True while the player is waiting on the network; see the 缓冲中 overlay. */
+    isBuffering: Boolean = false,
+    /** 0–1, how much of the file is buffered. */
+    bufferedFraction: Float = 0f,
     isFullscreen: Boolean,
     inPip: Boolean,
     controlsVisible: Boolean,
@@ -1639,6 +1729,33 @@ private fun PlayerSurface(
                     // the container is a different shape from the video.
                     modifier = surfaceModifier.clipToBounds(),
                 )
+            }
+        }
+
+        // 缓冲提示. Drawn over the picture and under the chrome, and it never
+        // takes a touch: a stall must not eat the tap that reveals the controls.
+        if (isBuffering && !inPip && !state.audioOnly) {
+            Box(
+                modifier = surfaceModifier
+                    .pointerInput(Unit) { },
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0x99000000))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    Text(text = "缓冲中…", color = Color.White, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = { bufferedFraction },
+                        modifier = Modifier.width(120.dp).height(3.dp),
+                        color = YtColors.Red,
+                        trackColor = Color(0x33FFFFFF),
+                    )
+                }
             }
         }
 

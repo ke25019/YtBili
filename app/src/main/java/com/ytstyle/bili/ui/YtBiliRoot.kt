@@ -13,6 +13,7 @@ import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,6 +46,7 @@ import com.ytstyle.bili.ui.live.LiveRoomScreen
 import com.ytstyle.bili.ui.login.LoginScreen
 import com.ytstyle.bili.ui.messages.MessageCategoryScreen
 import com.ytstyle.bili.ui.messages.MessagesScreen
+import com.ytstyle.bili.ui.cast.CastDevicePicker
 import com.ytstyle.bili.ui.messages.SessionDetailScreen
 import com.ytstyle.bili.ui.messages.SessionPeerSelection
 import com.ytstyle.bili.ui.nav.Routes
@@ -113,6 +115,13 @@ fun YtBiliRoot(
     }
     val barsVisible = !(landscape && chromeHidden)
 
+    // The home header's cast button opens the device picker; the choice is kept
+    // in CastTargetStore and used when a video starts.
+    var castPickerOpen by remember { mutableStateOf(false) }
+    if (castPickerOpen) {
+        CastDevicePicker(onDismiss = { castPickerOpen = false })
+    }
+
     Column(modifier = Modifier.fillMaxSize().background(AppTheme.colors.background)) {
         if (topLevel != null) {
             AnimatedVisibility(visible = barsVisible, enter = fadeIn(), exit = fadeOut()) {
@@ -133,9 +142,9 @@ fun YtBiliRoot(
                     // The bell opens Bilibili's own message centre in the embedded
                     // browser rather than re-implementing three separate feeds.
                     onNotificationsClick = { navController.navigate(Routes.MESSAGES) },
-                    // Casting has no public protocol; the button explains the
-                    // situation instead of doing nothing.
-                    onCastClick = { accountViewModel.showCastNotice() },
+                    // 投屏: connect a DLNA renderer once. Everything played
+                    // afterwards goes there by itself (see PlayerScreen).
+                    onCastClick = { castPickerOpen = true },
                 )
             }
         }
@@ -143,7 +152,15 @@ fun YtBiliRoot(
         NavHost(
             navController = navController,
             startDestination = TopLevelDestination.Home.route,
-            modifier = Modifier.weight(1f),
+            // Pushed screens have no bottom bar, so without this their lists
+            // scrolled underneath the 3-button navigation keys and the keys sat
+            // on top of text and covers. Top-level screens are excluded: their
+            // bar already carries the inset, and adding it twice would leave a
+            // gap above the bar. The page colour fills the strip either way
+            // because the shell paints it behind the whole column.
+            modifier = Modifier
+                .weight(1f)
+                .let { if (topLevel == null) it.navigationBarsPadding() else it },
         ) {
             composable(TopLevelDestination.Home.route) {
                 HomeScreen(
@@ -433,6 +450,7 @@ fun YtBiliRoot(
                 SessionDetailScreen(
                     onBack = { navController.popBackStack() },
                     onOpenVideo = { bvid -> navController.navigate(Routes.player(bvid)) },
+                    onOpenUser = { mid -> navController.navigate(Routes.space(mid)) },
                 )
             }
 

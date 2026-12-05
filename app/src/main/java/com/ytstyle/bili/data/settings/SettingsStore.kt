@@ -157,6 +157,31 @@ class SettingsStore @Inject constructor(
         /** How external-cache import reaches the files; see [ExternalCacheMode]. */
         val EXTERNAL_CACHE_MODE = stringPreferencesKey("external_cache_mode")
 
+        /**
+         * Experimental: show a space's 动态 as a two-column grid.
+         *
+         * The 动态 tab is a list by default; the grid is what a reader who
+         * mostly scrolls 图文 wants, and it is opt-in because text-only posts
+         * read worse in a grid.
+         */
+        val DYNAMIC_GRID = booleanPreferencesKey("dynamic_grid")
+
+        /**
+         * Experimental: ask for a quality the device's decoder list does not
+         * advertise, and let the codec take the hit.
+         */
+        val FORCE_UNSUPPORTED_QUALITY =
+            booleanPreferencesKey("force_unsupported_quality")
+
+        /** Keep the screen awake while a video plays. */
+        val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+
+        /** Delete cached media older than [CACHE_KEEP_DAYS] when the app opens. */
+        val CACHE_AUTO_CLEAN = booleanPreferencesKey("cache_auto_clean")
+
+        /** Retention window for [CACHE_AUTO_CLEAN], in days. */
+        val CACHE_KEEP_DAYS = stringPreferencesKey("cache_keep_days")
+
         // 音画设置: the quality the player asks for when it opens a video, and
         // the audio track it prefers. Stored as strings so a future tier can be
         // added without a migration.
@@ -285,6 +310,46 @@ class SettingsStore @Inject constructor(
 
     suspend fun setExternalCacheMode(mode: ExternalCacheMode) {
         context.settingsDataStore.edit { it[Keys.EXTERNAL_CACHE_MODE] = mode.id }
+    }
+
+    /** Experimental: two-column 动态 list on a user's space. */
+    val dynamicGrid: Flow<Boolean> =
+        context.settingsDataStore.data.map { it[Keys.DYNAMIC_GRID] ?: false }
+
+    suspend fun setDynamicGrid(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.DYNAMIC_GRID] = enabled }
+    }
+
+    /** Experimental: play qualities above what the device reports as supported. */
+    val forceUnsupportedQuality: Flow<Boolean> =
+        context.settingsDataStore.data.map { it[Keys.FORCE_UNSUPPORTED_QUALITY] ?: false }
+
+    suspend fun setForceUnsupportedQuality(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.FORCE_UNSUPPORTED_QUALITY] = enabled }
+    }
+
+    /** Hold the screen awake while a video plays. Off by default, like the OEM setting. */
+    val keepScreenOn: Flow<Boolean> =
+        context.settingsDataStore.data.map { it[Keys.KEEP_SCREEN_ON] ?: false }
+
+    suspend fun setKeepScreenOn(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.KEEP_SCREEN_ON] = enabled }
+    }
+
+    /** Delete downloaded media older than [keepDays] on app start. */
+    val cacheAutoClean: Flow<Boolean> =
+        context.settingsDataStore.data.map { it[Keys.CACHE_AUTO_CLEAN] ?: false }
+
+    suspend fun setCacheAutoClean(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.CACHE_AUTO_CLEAN] = enabled }
+    }
+
+    /** Retention window; 30 days when unset. */
+    val cacheKeepDays: Flow<Int> =
+        context.settingsDataStore.data.map { (it[Keys.CACHE_KEEP_DAYS] ?: "30").toIntOrNull() ?: 30 }
+
+    suspend fun setCacheKeepDays(days: Int) {
+        context.settingsDataStore.edit { it[Keys.CACHE_KEEP_DAYS] = days.coerceIn(1, 365).toString() }
     }
 
     /**

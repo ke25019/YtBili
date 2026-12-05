@@ -17,6 +17,7 @@ import com.ytstyle.bili.data.net.parseDynamicPage
 import com.ytstyle.bili.data.repo.BiliRepository
 import com.ytstyle.bili.data.repo.Result
 import com.ytstyle.bili.data.session.SessionStore
+import com.ytstyle.bili.data.settings.SettingsStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -93,6 +94,8 @@ data class SpaceUiState(
     /** True when the viewed mid equals the signed-in account. */
     val isSelf: Boolean = false,
     val tab: SpaceTab = SpaceTab.Home,
+    /** Experimental 双列 动态 layout, mirrored from 设置 → 实验性功能. */
+    val dynamicGrid: Boolean = false,
     val isLoading: Boolean = true,
     /** Only a profile failure is fatal: nothing can be drawn without a header. */
     val error: String? = null,
@@ -128,6 +131,7 @@ class SpaceViewModel @Inject constructor(
     private val spaceApi: SpaceApi,
     private val dynamicApi: DynamicApi,
     private val followApi: FollowApi,
+    private val settings: SettingsStore,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -137,6 +141,14 @@ class SpaceViewModel @Inject constructor(
     val state: StateFlow<SpaceUiState> = _state.asStateFlow()
 
     init {
+        // The 双列 experiment is a display preference, so it is watched rather
+        // than read once: switching it in 设置 and coming back must not need a
+        // restart.
+        viewModelScope.launch {
+            settings.dynamicGrid.collect { enabled ->
+                _state.update { it.copy(dynamicGrid = enabled) }
+            }
+        }
         load()
     }
 

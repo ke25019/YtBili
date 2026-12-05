@@ -112,7 +112,7 @@ private fun DownloadRow(
             .clickable(enabled = done) { onPlay(item.id) }
             .padding(vertical = 8.dp),
     ) {
-        Row(verticalAlignment = Alignment.Top) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             AsyncImage(
                 model = item.cover.toSecureUrl(),
                 contentDescription = null,
@@ -150,6 +150,19 @@ private fun DownloadRow(
                     color = if (done) AppTheme.colors.onBackgroundSecondary else YtColors.Red,
                 )
             }
+            // The actions live beside the card rather than on a line of their
+            // own underneath it: on a finished row the old layout left the
+            // 删除 button floating at the bottom right, far from the title it
+            // belongs to.
+            DownloadRowActions(
+                running = entry.running,
+                done = done,
+                canResume = item.videoUrl.isNotBlank() && item.audioUrl.isNotBlank(),
+                external = item.external,
+                onPause = { onPause(item.id) },
+                onResume = { onResume(item) },
+                onDelete = { onDelete(item.id) },
+            )
         }
 
         if (entry.running) {
@@ -163,30 +176,37 @@ private fun DownloadRow(
                 trackColor = AppTheme.colors.surfaceElevated,
             )
         }
+    }
+}
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (entry.running) {
-                TextButton(onClick = { onPause(item.id) }) { Text("暂停") }
-            } else if (!done) {
-                // A failed entry keeps its source URLs, so resuming needs no
-                // network round trip. They can expire, in which case the retry
-                // fails and the picker is the way back.
-                TextButton(
-                    onClick = { onResume(item) },
-                    enabled = item.videoUrl.isNotBlank() && item.audioUrl.isNotBlank(),
-                ) { Text("继续") }
-            }
-            // Imported rows get no 删除: the files belong to the other client,
-            // and a deleted row would simply be re-imported by the next scan.
-            // Turning the experimental switch off removes all of them.
-            if (!item.external) {
-                TextButton(onClick = { onDelete(item.id) }) {
-                    Text(text = "删除", color = YtColors.Red)
-                }
+/**
+ * 暂停 / 继续 / 删除, stacked at the right edge of one download row.
+ *
+ * Imported rows get no 删除: the files belong to the other client, and a
+ * deleted row would simply be re-imported by the next scan. Turning the
+ * experimental switch off removes all of them.
+ */
+@Composable
+private fun DownloadRowActions(
+    running: Boolean,
+    done: Boolean,
+    canResume: Boolean,
+    external: Boolean,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        when {
+            running -> TextButton(onClick = onPause) { Text("暂停") }
+            // A failed entry keeps its source URLs, so resuming needs no
+            // network round trip. They can expire, in which case the retry
+            // fails and the picker is the way back.
+            !done -> TextButton(onClick = onResume, enabled = canResume) { Text("继续") }
+        }
+        if (!external) {
+            TextButton(onClick = onDelete) {
+                Text(text = "删除", color = YtColors.Red)
             }
         }
     }

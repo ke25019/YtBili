@@ -122,10 +122,18 @@ class DownloadPickerViewModel @Inject constructor(
      * Asks for the highest tier the app supports so the manifest carries the
      * whole quality ladder, and retries with the player's own default when the
      * server refuses that request.
+     *
+     * `qn` is the ceiling the server uses when it builds `dash`: asking for
+     * 1080P60 meant a video whose best stream is 4K came back as a 1080P-only
+     * ladder, which is what "列举的画质不完全" was. 127 is 8K, so every tier the
+     * account may access is included; the per-account limits are still applied
+     * server-side, so a non-VIP account simply gets what it is entitled to.
      */
     private suspend fun resolvePlay(cid: Long): Result<PlayUrlData> {
-        val highest = repository.playUrl(bvid, cid, quality = 116)
-        if (highest is Result.Ok) return highest
+        for (quality in intArrayOf(127, 116, 80)) {
+            val attempt = repository.playUrl(bvid, cid, quality = quality)
+            if (attempt is Result.Ok) return attempt
+        }
         return repository.playUrl(bvid, cid)
     }
 
@@ -205,20 +213,32 @@ class DownloadPickerViewModel @Inject constructor(
     // ---- track shaping ----
 
     /**
-     * One option per resolution, highest bandwidth wins.
+     * One option per *actual* stream shape, highest bandwidth wins.
      *
      * Bilibili returns several codecs per resolution (AVC/HEVC/AV1); the user
-     * should see `1080P` once, not three times.
+     * should see `1080P` once, not three times. Different frame rates and HDR
+     * are *not* collapsed with the plain tier, though: a 1080P60 stream is a
+     * different download from a 1080P30 one, and hiding it is the other half of
+     * "画质不完全".
      */
     private fun videoTiers(tracks: List<DashTrack>): List<VideoTier> =
         tracks.asSequence()
             .filter { it.baseUrl.isNotBlank() }
-            .groupBy { heightOf(it) }
-            .mapNotNull { (height, group) ->
+            .groupBy { tierKey(it) }
+            .mapNotNull { (_, group) ->
                 val best = group.maxByOrNull { it.bandwidth } ?: return@mapNotNull null
-                VideoTier(id = best.id, label = videoLabel(height), height = height, url = best.baseUrl)
+                VideoTier(
+                    id = best.id,
+                    label = videoLabel(best),
+                    height = heightOf(best),
+                    url = best.baseUrl,
+                )
             }
-            .sortedByDescending { it.height }
+            .sortedWith(compareByDescending<VideoTier> { it.height }.thenByDescending { it.id })
+
+    /** Height + frame-rate bucket + HDR, the three things a tier can differ in. */
+    private fun tierKey(track: DashTrack): String =
+        "${heightOf(track)}|${if (highFrame(track)) "60" else "30"}|${dolbyOrHdr(track)}"
 
     /** One option per label, highest bandwidth wins. */
     private fun audioTiers(tracks: List<DashTrack>): List<AudioTier> =
@@ -248,13 +268,36 @@ class DownloadPickerViewModel @Inject constructor(
         }
     }
 
-    private fun videoLabel(height: Int): String = when {
-        height >= 2160 -> "4K"
-        height >= 1440 -> "2K"
-        height >= 1080 -> "1080P"
-        height >= 720 -> "720P"
-        height >= 480 -> "480P"
-        else -> "360P"
+    private fun videoLabel(track: DashTrack): String {
+        val height = heightOf(track)
+        val base = when {
+            track.id == 127 -> "8K"
+            height >= 2160 -> "4K"
+            height >= 1440 -> "2K"
+            height >= 1080 -> "1080P"
+            height >= 720 -> "720P"
+            height >= 480 -> "480P"
+            else -> "360P"
+        }
+        return buildString {
+            append(base)
+            if (highFrame(track)) append("60")
+            when (dolbyOrHdr(track)) {
+                "hdr" -> append(" HDR")
+                "dolby" -> append(" 杜比")
+            }
+        }
+    }
+
+    /** `frameRate` arrives as a decimal string ("30.000", "60.000"). */
+    private fun highFrame(track: DashTrack): Boolean =
+        (track.frameRate.toFloatOrNull() ?: 0f) > 30f
+
+    /** Bilibili marks Dolby Vision as 126 and HDR as 125. */
+    private fun dolbyOrHdr(track: DashTrack): String = when (track.id) {
+        125 -> "hdr"
+        126 -> "dolby"
+        else -> ""
     }
 
     /**

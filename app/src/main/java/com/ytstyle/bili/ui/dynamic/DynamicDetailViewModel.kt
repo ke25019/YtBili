@@ -195,27 +195,10 @@ class DynamicDetailViewModel @Inject constructor(
                 )
             ) {
                 is Result.Ok -> {
-                    // `reply/add` returns only `{rpid, rpid_str}` — no member
-                    // card. Fill the author in from the signed-in profile so
-                    // the new row reads as "me" instead of "匿名用户".
-                    val selfName = runCatching { session.unameFlow.first() }.getOrDefault("")
-                    val selfFace = runCatching { session.faceFlow.first() }.getOrDefault("")
-                    val selfMid = runCatching { session.midFlow.first() }.getOrDefault(0L)
-                    val posted = result.value.copy(
-                        member = result.value.member ?: ReplyMember(
-                            mid = selfMid.toString(),
-                            uname = selfName.ifBlank { "我" },
-                            avatar = selfFace,
-                        ),
-                        // `reply/add` carries only the new rpid; without this the
-                        // row appeared with the right avatar/name but an empty
-                        // body until the page was reloaded.
-                        content = result.value.content
-                            ?.takeIf { it.message.isNotBlank() }
-                            ?: ReplyContent(message = text),
-                        ctime = result.value.ctime.takeIf { it > 0 }
-                            ?: (System.currentTimeMillis() / 1000),
-                    )
+                    // The repository already folds `data.reply` (and the
+                    // signed-in profile) into a complete row, so the new
+                    // comment can be shown exactly as the server stored it.
+                    val posted = result.value
                     _state.update { current ->
                         val updated = current.entry?.copy(
                             commentCount = current.entry.commentCount + 1,

@@ -164,6 +164,14 @@ data class SpaceProfile(
      */
     @SerialName("top_photo") val topPhoto: String = "",
     @SerialName("ip_location") val ipLocation: String = "",
+    /**
+     * 硬核会员 flag.
+     *
+     * Present in `x/space/acc/info` (verified against a live response); it is
+     * what earns the lightning mark on the Lv badge, the only visual difference
+     * between a 硬核 Lv6 and an ordinary one.
+     */
+    @SerialName("is_senior_member") val isSeniorMember: Boolean = false,
 )
 
 @Serializable

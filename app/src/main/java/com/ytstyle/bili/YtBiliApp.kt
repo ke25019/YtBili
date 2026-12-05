@@ -1,13 +1,16 @@
 package com.ytstyle.bili
 
 import android.app.Application
+import com.ytstyle.bili.data.download.CacheCleaner
 import com.ytstyle.bili.data.log.AppLog
 import com.ytstyle.bili.data.repo.BiliRepository
 import com.ytstyle.bili.data.session.SessionStore
+import com.ytstyle.bili.data.settings.SettingsStore
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -19,6 +22,12 @@ class YtBiliApp : Application() {
 
     @Inject
     lateinit var repository: BiliRepository
+
+    @Inject
+    lateinit var settings: SettingsStore
+
+    @Inject
+    lateinit var cacheCleaner: CacheCleaner
 
     override fun onCreate() {
         super.onCreate()
@@ -32,6 +41,21 @@ class YtBiliApp : Application() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             session.prime()
             repository.ensureBuvid()
+        }
+
+        // 自动清理缓存: once per launch, off the main thread, and never in the
+        // way of the first frame. A failure is logged rather than shown — an
+        // unattended cleanup must not greet the user with a dialog.
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching {
+                if (settings.cacheAutoClean.first()) {
+                    val days = settings.cacheKeepDays.first()
+                    val (deleted, failed) = cacheCleaner.purgeOlderThan(days)
+                    if (deleted > 0 || failed > 0) {
+                        AppLog.i("cache", "auto clean: deleted=$deleted failed=$failed days=$days")
+                    }
+                }
+            }
         }
     }
 }

@@ -67,6 +67,8 @@ import com.ytstyle.bili.ui.theme.YtColors
 fun SessionDetailScreen(
     onBack: () -> Unit,
     onOpenVideo: (String) -> Unit = {},
+    /** Opens a participant's 个人主页; the avatars are the tap target. */
+    onOpenUser: (Long) -> Unit = {},
     viewModel: SessionDetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -149,6 +151,8 @@ fun SessionDetailScreen(
                         peerFace = state.peerFace,
                         selfName = state.selfName,
                         selfFace = state.selfFace,
+                        peerMid = state.peerMid,
+                        onOpenUser = onOpenUser,
                         onOpenVideo = onOpenVideo,
                         onOpenImage = { url -> if (url.isNotBlank()) viewerImage = url },
                     )
@@ -308,6 +312,8 @@ private fun MessageBubble(
     peerFace: String,
     selfName: String,
     selfFace: String,
+    peerMid: Long = 0,
+    onOpenUser: (Long) -> Unit = {},
     onOpenVideo: (String) -> Unit,
     onOpenImage: (String) -> Unit,
 ) {
@@ -342,6 +348,9 @@ private fun MessageBubble(
                 url = peerFace,
                 size = 34.dp,
                 fallback = "私",
+                // Tapping the other participant's avatar opens their space,
+                // the same shortcut the official client offers in a 私信.
+                onClick = if (peerMid > 0) ({ onOpenUser(peerMid) }) else null,
             )
             Spacer(Modifier.width(8.dp))
         }

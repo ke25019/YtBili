@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,6 +65,7 @@ import coil.compose.AsyncImage
 import com.ytstyle.bili.data.net.DynamicEntry
 import com.ytstyle.bili.data.net.DynamicKind
 import com.ytstyle.bili.data.net.Reply
+import com.ytstyle.bili.ui.components.CommentContextMenu
 import com.ytstyle.bili.ui.components.ImageViewer
 import com.ytstyle.bili.ui.components.formatCount
 import com.ytstyle.bili.ui.components.toSecureUrl
@@ -589,9 +592,23 @@ private fun CommentComposer(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CommentRow(comment: Reply) {
-    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    val message = comment.content?.message.orEmpty()
+    val context = LocalContext.current
+    var menuOpen by remember(comment.rpid) { mutableStateOf(false) }
+    Box {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                // Long press = 复制 / 分享, matching the player's comment list.
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = if (message.isBlank()) null else ({ menuOpen = true }),
+                )
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
         val avatar = comment.member?.avatar.orEmpty().toSecureUrl()
         Box(
             modifier = Modifier
@@ -646,6 +663,13 @@ private fun CommentRow(comment: Reply) {
                 )
             }
         }
+        }
+        CommentContextMenu(
+            expanded = menuOpen,
+            onDismiss = { menuOpen = false },
+            message = message,
+            context = context,
+        )
     }
 }
 

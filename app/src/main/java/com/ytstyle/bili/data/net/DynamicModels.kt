@@ -209,7 +209,11 @@ private fun dynamicEntryOf(item: JsonObject): DynamicEntry? {
         videoCover = video?.str("cover").orEmpty(),
         videoDurationLabel = video?.str("duration_text").orEmpty(),
         videoViewText = video?.obj("stat")?.str("play").orEmpty(),
-        articleTitle = article?.str("title").orEmpty(),
+        // A 图文/opus post keeps its headline in `major.opus.title` (the body
+        // text beside it is only a summary). Reading just `major.article.title`
+        // left every opus card on the space page without a title.
+        articleTitle = article?.str("title").orEmpty()
+            .ifBlank { major?.obj("opus")?.str("title").orEmpty() },
         articleCover = (articleCovers?.firstOrNull() as? JsonPrimitive)?.contentOrNull.orEmpty(),
         forwardAuthorName = origModules?.obj("module_author")?.str("name").orEmpty(),
         forwardText = origDynamic?.obj("desc")?.str("text").orEmpty(),
