@@ -17,6 +17,10 @@ import com.ytstyle.bili.data.session.SessionStore
 import com.ytstyle.bili.data.settings.AudioPreference
 import com.ytstyle.bili.data.settings.AutoplayMode
 import com.ytstyle.bili.data.settings.SettingsStore
+import com.ytstyle.bili.data.settings.cloudWordTexts
+import com.ytstyle.bili.data.settings.encodeCloudWords
+import com.ytstyle.bili.data.settings.filterPayloadFor
+import com.ytstyle.bili.data.settings.parseCloudWords
 import com.ytstyle.bili.data.settings.ThemeMode
 import com.ytstyle.bili.data.update.UpdateChannel
 import com.ytstyle.bili.ui.player.DanmakuMode
@@ -317,29 +321,106 @@ class SettingsViewModel @Inject constructor(
     }
 
     /**
-     * Pulls the account's 弹幕屏蔽词 list and stores it separately from the local
-     * list, so signing out or turning sync off never destroys words the user
-     * typed here. The two are unioned by the player.
+     * Pulls the account's 弹幕屏蔽词 list.
+     *
+     * The words are stored with their ids (`id:type:text`) so deleting one here
+     * can also delete it on Bilibili's side; the local list stays a separate key
+     * so signing out or turning sync off never destroys words typed here.
      */
     fun syncDanmakuFilter() {
         if (_danmakuSyncing.value) return
         viewModelScope.launch {
             _danmakuSyncing.value = true
             _danmakuSyncMessage.value = null
-            when (val result = repository.danmakuFilterWords()) {
-                is Result.Ok -> {
-                    val words = result.value
-                    settings.setDanmakuSyncedKeywords(words.joinToString("\n"))
-                    _danmakuSyncMessage.value = if (words.isEmpty()) {
-                        "B站账号里没有屏蔽词"
-                    } else {
-                        "已同步 ${words.size} 个屏蔽词"
-                    }
-                }
+            _danmakuSyncMessage.value = pullCloudWords()
+            _danmakuSyncing.value = false
+        }
+    }
 
-                is Result.Err -> _danmakuSyncMessage.value = result.message
+    private suspend fun pullCloudWords(): String =
+        when (val result = repository.danmakuFilterRules()) {
+            is Result.Ok -> {
+                settings.setDanmakuSyncedKeywords(encodeCloudWords(result.value))
+                if (result.value.isEmpty()) {
+                    "B站账号里没有屏蔽词"
+                } else {
+                    "已从B站同步 ${result.value.size} 个屏蔽词"
+                }
+            }
+
+            is Result.Err -> result.message
+        }
+
+    /**
+     * Pushes words typed in this app to the account.
+     *
+     * Only words the account does not have are sent (`1900006` is a duplicate
+     * error), and the list is re-pulled afterwards so the uploaded rows get their
+     * ids and become deletable.
+     */
+    fun uploadDanmakuWords() {
+        if (_danmakuSyncing.value) return
+        viewModelScope.launch {
+            _danmakuSyncing.value = true
+            _danmakuSyncMessage.value = null
+            val local = danmakuKeywords.value.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            val existing = cloudWordTexts(danmakuSyncedKeywords.value).toSet()
+            val pending = local.filter { it !in existing }
+            if (pending.isEmpty()) {
+                _danmakuSyncMessage.value = "本地没有需要上传的屏蔽词"
+                _danmakuSyncing.value = false
+                return@launch
+            }
+            var added = 0
+            var firstError: String? = null
+            pending.forEach { word ->
+                val (type, filter) = filterPayloadFor(word)
+                when (val result = repository.addDanmakuFilterWord(type, filter)) {
+                    is Result.Ok -> added++
+                    is Result.Err -> if (firstError == null) firstError = result.message
+                }
+            }
+            val refreshed = pullCloudWords()
+            _danmakuSyncMessage.value = buildString {
+                append("已上传 $added 个屏蔽词")
+                if (firstError != null) append("，第一处失败：$firstError")
+                if (!refreshed.startsWith("已从B站同步")) append("；$refreshed")
             }
             _danmakuSyncing.value = false
+        }
+    }
+
+    /**
+     * Deletes one word on both sides.
+     *
+     * The account's copy goes first; deleting only locally would bring the word
+     * back on the next sync.
+     */
+    fun deleteDanmakuWord(word: String) {
+        val trimmed = word.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            val cloud = parseCloudWords(danmakuSyncedKeywords.value)
+            val cloudHit = cloud.firstOrNull { it.display == trimmed && it.id > 0 }
+            var message: String? = null
+            if (cloudHit != null) {
+                when (val result = repository.deleteDanmakuFilterWord(cloudHit.id)) {
+                    is Result.Ok -> {
+                        settings.setDanmakuSyncedKeywords(
+                            encodeCloudWords(cloud.filterNot { it.id == cloudHit.id }),
+                        )
+                        message = "已从B站删除「$trimmed」"
+                    }
+
+                    is Result.Err -> message = result.message
+                }
+            }
+            settings.setDanmakuKeywords(
+                danmakuKeywords.value.lines()
+                    .filterNot { it.trim() == trimmed }
+                    .joinToString("\n"),
+            )
+            if (message != null) _danmakuSyncMessage.value = message
         }
     }
 
@@ -379,7 +460,7 @@ class SettingsViewModel @Inject constructor(
 
     fun setKeepScreenOn(enabled: Boolean) = launch { settings.setKeepScreenOn(enabled) }
 
-    /** Delete downloads older than [cacheKeepDays] when the app starts. */
+    /** 打开应用时清理超过保留天数的临时文件。 */
     val cacheAutoClean: StateFlow<Boolean> = settings.cacheAutoClean
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
@@ -395,8 +476,50 @@ class SettingsViewModel @Inject constructor(
     private val _cacheCleanMessage = MutableStateFlow<String?>(null)
     val cacheCleanMessage: StateFlow<String?> = _cacheCleanMessage.asStateFlow()
 
+    /** Sizes are sampled rather than watched: they only change on an action. */
+    private val _tempCacheSize = MutableStateFlow(0L)
+    val tempCacheSize: StateFlow<Long> = _tempCacheSize.asStateFlow()
+
+    private val _downloadsSize = MutableStateFlow(0L)
+    val downloadsSize: StateFlow<Long> = _downloadsSize.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            _tempCacheSize.value = cacheCleaner.tempSize()
+            _downloadsSize.value = cacheCleaner.downloadsSize()
+        }
+    }
+
+    fun refreshCacheSizes() {
+        viewModelScope.launch {
+            _tempCacheSize.value = cacheCleaner.tempSize()
+            _downloadsSize.value = cacheCleaner.downloadsSize()
+        }
+    }
+
     /**
-     * Deletes every finished download now.
+     * 清理缓存: empties the temp directories only.
+     *
+     * Downloaded videos are deliberately untouched — they are content the user
+     * asked for, and deleting them from a switch labelled 缓存 was the bug this
+     * separation fixes.
+     */
+    fun clearTempCache() {
+        _cacheCleanMessage.value = null
+        viewModelScope.launch {
+            val result = runCatching { cacheCleaner.clearTemp() }.getOrNull()
+            _cacheCleanMessage.value = when {
+                result == null -> "清理失败"
+                result.second > 0 -> "已清理 ${result.first} 项，${result.second} 项失败"
+                result.first == 0 -> "没有可清理的临时文件"
+                else -> "已清理 ${result.first} 项临时文件"
+            }
+            refreshCacheSizes()
+        }
+    }
+
+    /**
+     * 清空已下载视频, from the 离线缓存 page.
      *
      * Runs on the same index the 我的缓存 list renders, so the rows disappear as
      * it goes; a failed delete is counted and reported instead of being swallowed.
@@ -404,20 +527,16 @@ class SettingsViewModel @Inject constructor(
     fun clearAllDownloads() {
         _cacheCleanMessage.value = null
         viewModelScope.launch {
-            val result = runCatching { cacheCleaner.clearAll() }.getOrNull()
+            val result = runCatching { cacheCleaner.clearDownloads() }.getOrNull()
             _cacheCleanMessage.value = when {
                 result == null -> "清理失败"
-                result.second > 0 -> "已清理 ${result.first} 个缓存，${result.second} 个删除失败"
-                result.first == 0 -> "没有可清理的缓存"
-                else -> "已清理 ${result.first} 个缓存"
+                result.second > 0 -> "已清理 ${result.first} 个视频，${result.second} 个删除失败"
+                result.first == 0 -> "没有可清理的已下载视频"
+                else -> "已清理 ${result.first} 个已下载视频"
             }
+            refreshCacheSizes()
         }
     }
-
-    /** Total bytes currently taken by downloads, for the line above the button. */
-    val cacheSize: StateFlow<Long> = cacheCleaner.sizeFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
-
     /**
      * Signs out.
      *

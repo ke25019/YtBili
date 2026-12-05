@@ -29,6 +29,10 @@ import com.ytstyle.bili.data.session.SessionStore
 import com.ytstyle.bili.data.settings.AudioPreference
 import com.ytstyle.bili.data.settings.AutoplayMode
 import com.ytstyle.bili.data.settings.SettingsStore
+import com.ytstyle.bili.data.settings.cloudWordTexts
+import com.ytstyle.bili.data.settings.encodeCloudWords
+import com.ytstyle.bili.data.settings.filterPayloadFor
+import com.ytstyle.bili.data.settings.parseCloudWords
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -557,25 +561,115 @@ class PlayerViewModel @Inject constructor(
         if (_state.value.danmakuSyncing) return
         viewModelScope.launch {
             _state.update { it.copy(danmakuSyncing = true, danmakuSyncMessage = null) }
-            when (val result = repository.danmakuFilterWords()) {
-                is Result.Ok -> {
-                    val words = result.value
-                    settings.setDanmakuSyncedKeywords(words.joinToString("\n"))
-                    _state.update {
-                        it.copy(
-                            danmakuSyncing = false,
-                            danmakuSyncMessage = if (words.isEmpty()) {
-                                "B站账号里没有屏蔽词"
-                            } else {
-                                "已同步 ${words.size} 个屏蔽词"
-                            },
-                        )
-                    }
-                }
+            // Starts from whatever is stored so a failed request does not erase
+            // words that were already known; a success replaces the whole list.
+            val outcome = pullCloudWords()
+            _state.update {
+                it.copy(
+                    danmakuSyncing = false,
+                    danmakuSyncMessage = outcome.first,
+                )
+            }
+        }
+    }
 
-                is Result.Err -> _state.update {
-                    it.copy(danmakuSyncing = false, danmakuSyncMessage = result.message)
+    /**
+     * Downloads the account's list and stores it with ids.
+     *
+     * @return message for the panel and whether it succeeded.
+     */
+    private suspend fun pullCloudWords(): Pair<String, Boolean> =
+        when (val result = repository.danmakuFilterRules()) {
+            is Result.Ok -> {
+                settings.setDanmakuSyncedKeywords(encodeCloudWords(result.value))
+                val message = if (result.value.isEmpty()) {
+                    "B站账号里没有屏蔽词"
+                } else {
+                    "已从B站同步 ${result.value.size} 个屏蔽词"
                 }
+                message to true
+            }
+
+            is Result.Err -> result.message to false
+        }
+
+    /**
+     * Pushes words typed in this app to the account.
+     *
+     * Only the words the account does not already have are sent: the endpoint
+     * answers `1900006` for a duplicate, and a list of 50 words would otherwise
+     * produce 48 errors. The list is re-downloaded afterwards so every uploaded
+     * word gains its server id and becomes deletable.
+     */
+    fun uploadDanmakuWords() {
+        if (_state.value.danmakuSyncing) return
+        viewModelScope.launch {
+            _state.update { it.copy(danmakuSyncing = true, danmakuSyncMessage = null) }
+            val result = pushLocalWords()
+            _state.update {
+                it.copy(danmakuSyncing = false, danmakuSyncMessage = result)
+            }
+        }
+    }
+
+    private suspend fun pushLocalWords(): String {
+        val current = _state.value
+        val local = current.danmakuKeywordText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val existing = cloudWordTexts(settings.danmakuSyncedKeywords.first()).toSet()
+        val pending = local.filter { it !in existing }
+        if (pending.isEmpty()) return "本地没有需要上传的屏蔽词"
+
+        var added = 0
+        var firstError: String? = null
+        pending.forEach { word ->
+            val (type, filter) = filterPayloadFor(word)
+            when (val result = repository.addDanmakuFilterWord(type, filter)) {
+                is Result.Ok -> added++
+                is Result.Err -> if (firstError == null) firstError = result.message
+            }
+        }
+        val refreshed = pullCloudWords()
+        return buildString {
+            append("已上传 $added 个屏蔽词")
+            if (firstError != null) append("，第一处失败：$firstError")
+            if (!refreshed.second) append("；刷新B站列表失败：${refreshed.first}")
+        }
+    }
+
+    /**
+     * Deletes one word, on both sides.
+     *
+     * A word that exists on the account is deleted there first — deleting only
+     * locally would bring it back on the next sync — and the local copy is
+     * dropped either way, because the user's intent was to stop seeing it.
+     */
+    fun deleteDanmakuWord(word: String) {
+        viewModelScope.launch {
+            val trimmed = word.trim()
+            if (trimmed.isEmpty()) return@launch
+            val cloud = parseCloudWords(settings.danmakuSyncedKeywords.first())
+            val local = settings.danmakuKeywords.first()
+
+            val cloudHit = cloud.firstOrNull { it.display == trimmed }
+            var message: String? = null
+            if (cloudHit != null && cloudHit.id > 0) {
+                when (val result = repository.deleteDanmakuFilterWord(cloudHit.id)) {
+                    is Result.Ok -> {
+                        settings.setDanmakuSyncedKeywords(
+                            encodeCloudWords(cloud.filterNot { it.id == cloudHit.id && it.type == cloudHit.type }),
+                        )
+                        message = "已从B站删除「$trimmed」"
+                    }
+
+                    is Result.Err -> message = result.message
+                }
+            }
+
+            settings.setDanmakuKeywords(
+                local.lines().filterNot { it.trim() == trimmed }.joinToString("\n"),
+            )
+            if (message != null) {
+                _state.update { it.copy(danmakuSyncMessage = message) }
             }
         }
     }
@@ -656,13 +750,20 @@ class PlayerViewModel @Inject constructor(
         val syncedText: String,
         val syncEnabled: Boolean,
     ) {
+        /**
+         * Local words plus (optionally) the account's.
+         *
+         * The cloud list is persisted with `id:type:text` lines so a word can be
+         * deleted on Bilibili's side too, which means it has to be decoded here
+         * rather than split on newlines.
+         */
         fun blockedWords(): List<String> =
-            (localText.lines() + if (syncEnabled) syncedText.lines() else emptyList())
-                .map { it.trim() }
+            (localText.lines().map { it.trim() } +
+                if (syncEnabled) cloudWordTexts(syncedText) else emptyList())
                 .filter { it.isNotEmpty() }
+                .distinct()
 
-        fun syncedWords(): List<String> =
-            syncedText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        fun syncedWords(): List<String> = cloudWordTexts(syncedText)
     }
 
     /**

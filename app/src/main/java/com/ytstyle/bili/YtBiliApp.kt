@@ -44,15 +44,16 @@ class YtBiliApp : Application() {
         }
 
         // 自动清理缓存: once per launch, off the main thread, and never in the
-        // way of the first frame. A failure is logged rather than shown — an
-        // unattended cleanup must not greet the user with a dialog.
+        // way of the first frame. Only the *temp* directories are touched —
+        // downloaded videos are content, and an unattended job must not delete
+        // them. A failure is logged rather than shown.
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             runCatching {
                 if (settings.cacheAutoClean.first()) {
                     val days = settings.cacheKeepDays.first()
-                    val (deleted, failed) = cacheCleaner.purgeOlderThan(days)
+                    val (deleted, failed) = cacheCleaner.purgeTempOlderThan(days)
                     if (deleted > 0 || failed > 0) {
-                        AppLog.i("cache", "auto clean: deleted=$deleted failed=$failed days=$days")
+                        AppLog.i("cache", "auto clean temp: deleted=$deleted failed=$failed days=$days")
                     }
                 }
             }

@@ -87,6 +87,10 @@ fun DanmakuSettingsPanel(
     onKeywords: (String) -> Unit = {},
     onToggleSync: () -> Unit = {},
     onSync: () -> Unit = {},
+    /** Pushes words typed here to the account (the account's copy is kept). */
+    onUpload: () -> Unit = {},
+    /** Removes one word; a cloud word is removed from Bilibili as well. */
+    onDeleteWord: (String) -> Unit = {},
 ) {
     val labelColor = if (onDark) Color.White else AppTheme.colors.onBackground
     val valueColor = if (onDark) Color(0xCCFFFFFF) else AppTheme.colors.onBackgroundSecondary
@@ -207,22 +211,30 @@ fun DanmakuSettingsPanel(
         Box(Modifier.fillMaxWidth().height(0.5.dp).background(dividerColor))
         Spacer(Modifier.height(10.dp))
 
-        // 屏蔽词. An explicit 添加 button rather than a "type and hope" field:
-        // the previous build committed the text from a 400 ms debounce, so
-        // typing a word and closing the sheet (or the player) lost it, which
-        // read as "输入屏蔽词之后无法提交". `/…/` is a regular expression — the
-        // same two forms Bilibili's own 屏蔽词 accepts.
+        // 屏蔽词: one list, two sources.
+        //
+        // The local list and the account's list used to be two panes with
+        // different rules (one editable, one read-only), which made "which list
+        // is this word in?" the user's problem. They are merged here: every word
+        // is one row, cloud rows carry a 云端 tag, and 删除 removes it from
+        // Bilibili as well as from this device.
+        //
+        // 添加 is an explicit button rather than the old 400 ms debounce: typing
+        // a word and closing the sheet lost it.
         Text(text = "弹幕屏蔽词", color = labelColor, fontSize = 13.sp)
         Spacer(Modifier.height(6.dp))
-        val words = remember(keywords) {
+        val localWords = remember(keywords) {
             keywords.lines().map { it.trim() }.filter { it.isNotEmpty() }
         }
+        val cloudWords = remember(syncedWords) { syncedWords.map { it.trim() }.filter { it.isNotEmpty() } }
+        val allWords = remember(localWords, cloudWords) {
+            (localWords + cloudWords.filterNot { it in localWords }).distinct()
+        }
         var draft by remember { mutableStateOf("") }
-        fun commitWords(next: List<String>) = onKeywords(next.joinToString("\n"))
         fun addDraft() {
             val word = draft.trim()
             if (word.isEmpty()) return
-            if (word !in words) commitWords(words + word)
+            if (word !in localWords) onKeywords((localWords + word).joinToString("\n"))
             draft = ""
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -271,7 +283,7 @@ fun DanmakuSettingsPanel(
             )
         }
         Spacer(Modifier.height(6.dp))
-        if (words.isEmpty()) {
+        if (allWords.isEmpty()) {
             Text(
                 text = "还没有屏蔽词",
                 color = if (onDark) Color(0x66FFFFFF) else AppTheme.colors.onBackgroundSecondary,
@@ -281,16 +293,26 @@ fun DanmakuSettingsPanel(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 150.dp)
+                    .heightIn(max = 180.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (onDark) Color(0x22FFFFFF) else AppTheme.colors.chipBackground)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
-                // One word per line, each removable: the list used to be a flat
-                // string that had to be edited by hand to drop an entry.
-                words.forEach { word ->
+                allWords.forEach { word ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (word in cloudWords) {
+                            Text(
+                                text = "云端",
+                                color = if (onDark) Color(0x88FFFFFF) else AppTheme.colors.onBackgroundSecondary,
+                                fontSize = 9.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (onDark) Color(0x33FFFFFF) else AppTheme.colors.chipBackground)
+                                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
                         Text(
                             text = word,
                             color = if (onDark) Color(0xCCFFFFFF) else AppTheme.colors.onBackground,
@@ -303,7 +325,7 @@ fun DanmakuSettingsPanel(
                             fontSize = 11.sp,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .clickable { commitWords(words - word) }
+                                .clickable { onDeleteWord(word) }
                                 .padding(horizontal = 6.dp, vertical = 4.dp),
                         )
                     }
@@ -312,32 +334,33 @@ fun DanmakuSettingsPanel(
         }
 
         Spacer(Modifier.height(8.dp))
-        var showSyncedWords by remember(syncedWords) { mutableStateOf(false) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = if (syncedWords.isNotEmpty()) {
-                    "同步B站屏蔽词（${syncedWords.size}）"
+                text = "从B站同步",
+                color = if (syncing) {
+                    if (onDark) Color(0x66FFFFFF) else AppTheme.colors.onBackgroundSecondary
                 } else {
-                    "同步B站屏蔽词"
+                    if (onDark) Color(0xCCFFFFFF) else YtColors.Red
                 },
-                color = if (onDark) Color(0xCCFFFFFF) else YtColors.Red,
                 fontSize = 12.sp,
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
                     .clickable(enabled = !syncing, onClick = onSync)
                     .padding(horizontal = 6.dp, vertical = 4.dp),
             )
-            if (syncedWords.isNotEmpty()) {
-                Text(
-                    text = if (showSyncedWords) "收起列表" else "查看列表",
-                    color = if (onDark) Color(0xCCFFFFFF) else AppTheme.colors.onBackgroundSecondary,
-                    fontSize = 11.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { showSyncedWords = !showSyncedWords }
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                )
-            }
+            Text(
+                text = "上传到B站",
+                color = if (syncing || localWords.isEmpty()) {
+                    if (onDark) Color(0x66FFFFFF) else AppTheme.colors.onBackgroundSecondary
+                } else {
+                    if (onDark) Color(0xCCFFFFFF) else YtColors.Red
+                },
+                fontSize = 12.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(enabled = !syncing && localWords.isNotEmpty(), onClick = onUpload)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+            )
             Spacer(Modifier.weight(1f))
             if (syncing) {
                 CircularProgressIndicator(
@@ -346,6 +369,8 @@ fun DanmakuSettingsPanel(
                     strokeWidth = 2.dp,
                 )
             } else {
+                // Off means "ignore the account's list but keep it stored",
+                // which is what signing out should not destroy.
                 Switch(
                     checked = syncEnabled,
                     onCheckedChange = { onToggleSync() },
@@ -364,34 +389,7 @@ fun DanmakuSettingsPanel(
                 color = if (onDark) Color(0xCCFFFFFF) else AppTheme.colors.onBackgroundSecondary,
                 fontSize = 11.sp,
             )
-        }
-        if (showSyncedWords && syncedWords.isNotEmpty()) {
-            Spacer(Modifier.height(6.dp))
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 180.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (onDark) Color(0x22FFFFFF) else AppTheme.colors.chipBackground)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            ) {
-                // One entry per line: reading a long list back as a single
-                // comma-joined paragraph was unreadable.
-                syncedWords.forEach { word ->
-                    Text(
-                        // The account's own list, read-only: it is replaced on
-                        // the next sync, so editing it here would be lost.
-                        text = word,
-                        color = if (onDark) Color(0xCCFFFFFF) else AppTheme.colors.onBackground,
-                        fontSize = 11.sp,
-                        lineHeight = 17.sp,
-                        modifier = Modifier.padding(vertical = 1.dp),
-                    )
-                }
-            }
-        }
-    }
+        }    }
 }
 
 @Composable

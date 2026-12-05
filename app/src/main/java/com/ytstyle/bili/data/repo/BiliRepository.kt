@@ -1,6 +1,7 @@
 package com.ytstyle.bili.data.repo
 
 import com.ytstyle.bili.data.log.AppLog
+import com.ytstyle.bili.data.settings.CloudFilterWord
 import com.ytstyle.bili.data.net.ArticleSearchData
 import com.ytstyle.bili.data.net.BiliApi
 import com.ytstyle.bili.data.net.BiliResponse
@@ -1045,53 +1046,79 @@ class BiliRepository @Inject constructor(
      * and older clients also saw `{filter, type}` objects, so both are read. A
      * list that is empty is a valid answer, not an error.
      */
-    suspend fun danmakuFilterWords(): Result<List<String>> = safe {
+    suspend fun danmakuFilterWords(): Result<List<String>> =
+        when (val rules = danmakuFilterRules()) {
+            is Result.Ok -> Result.Ok(rules.value.map { it.display })
+            is Result.Err -> rules
+        }
+
+    /**
+     * The account's 屏蔽词 **with their ids**, which is what lets this app delete
+     * a word from Bilibili's side rather than only locally.
+     *
+     * `x/dm/filter/user` answers `data.rule: [{id, type, filter, …}]`; type 2
+     * (UID) rules are skipped because a danmaku segment only carries `midHash`,
+     * not the uid. An older `{filter, type}` object shape is still read, with id
+     * 0 — those rows can be shown and filtered, just not deleted remotely.
+     */
+    suspend fun danmakuFilterRules(): Result<List<CloudFilterWord>> = safe {
         val response = api.danmakuFilterWords()
         if (response.code != 0) {
-            Result.Err(
-                response.message.ifBlank { "获取屏蔽词失败 (code=${response.code})" },
-            )
+            Result.Err(response.message.ifBlank { "获取屏蔽词失败 (code=${response.code})" })
         } else {
-            Result.Ok(parseFilterWords(response.data))
+            Result.Ok(parseFilterRules(response.data))
+        }
+    }
+
+    /** Adds one word; `1900006` (already present) is reported like any other failure. */
+    suspend fun addDanmakuFilterWord(type: Int, filter: String): Result<Unit> = withCsrf { csrf ->
+        val response = api.addDanmakuFilterWord(type = type, filter = filter, csrf = csrf)
+        if (response.code == 0) {
+            Result.Ok(Unit)
+        } else {
+            Result.Err(filterErrorMessage(response.code, response.message))
+        }
+    }
+
+    /** Deletes one rule from the account's list. */
+    suspend fun deleteDanmakuFilterWord(id: Long): Result<Unit> = withCsrf { csrf ->
+        val response = api.deleteDanmakuFilterWord(id = id, csrf = csrf)
+        if (response.code == 0) {
+            Result.Ok(Unit)
+        } else {
+            Result.Err(filterErrorMessage(response.code, response.message))
         }
     }
 
     /**
-     * Pulls the words out of whatever shape `data` arrived in.
+     * The add endpoint answers `-400` for several distinct problems.
      *
-     * `x/dm/filter/user` answers `data.rule: [{type, filter, …}]` where type is
-     * 0 关键词, 1 正则, 2 用户 UID. The first two map to a plain word and `/…/`
-     * respectively; UID rules are skipped because a danmaku segment only carries
-     * `midHash`, not the uid. An older `data.list`/`data.rules` of strings is
-     * still accepted.
+     * Bilibili sends dedicated codes for them (`1900004` too long, `1900005` the
+     * 200-word limit, `1900006` duplicate, `1900007` spaces); falling back to its
+     * own message keeps any new one readable.
      */
-    private fun parseFilterWords(data: JsonElement?): List<String> {
+    private fun filterErrorMessage(code: Int, message: String): String = when (code) {
+        1900004 -> "屏蔽词最多 20 个字"
+        1900005 -> "B站最多只能存 200 个屏蔽词"
+        1900006 -> "B站上已有这个屏蔽词"
+        1900007 -> "屏蔽词不支持空格"
+        else -> message.ifBlank { "操作失败 (code=$code)" }
+    }
+
+    private fun parseFilterRules(data: JsonElement?): List<CloudFilterWord> {
         val root = data as? JsonObject ?: return emptyList()
-        val rules = root["rule"] as? JsonArray
-        if (rules != null) {
-            return rules.mapNotNull { element ->
-                val rule = element as? JsonObject ?: return@mapNotNull null
-                val filter = (rule["filter"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-                if (filter.isEmpty()) return@mapNotNull null
-                when ((rule["type"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0) {
-                    1 -> "/$filter/"
-                    2 -> null
-                    else -> filter
-                }
-            }.distinct()
-        }
-        val list = root["list"] as? JsonArray ?: root["rules"] as? JsonArray ?: return emptyList()
-        return list.mapNotNull { element ->
-            when (element) {
-                is JsonPrimitive -> element.contentOrNull
-                    ?.trim()
-                    ?.takeIf { it.isNotEmpty() }
-                is JsonObject -> (
-                    element["filter"] as? JsonPrimitive
-                    )?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-                else -> null
-            }
-        }.distinct()
+        val rules = root["rule"] as? JsonArray ?: return emptyList()
+        return rules.mapNotNull { element ->
+            val rule = element as? JsonObject ?: return@mapNotNull null
+            val text = (rule["filter"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            if (text.isEmpty()) return@mapNotNull null
+            val type = (rule["type"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
+            if (type == 2) return@mapNotNull null
+            val id = (rule["id"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+                ?: (rule["id"] as? JsonPrimitive)?.content?.toLongOrNull()
+                ?: 0L
+            CloudFilterWord(id = id, type = type, text = text)
+        }.distinctBy { it.display }
     }
 
     // ---- 动态 (write side) ----

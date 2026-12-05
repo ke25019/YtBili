@@ -277,18 +277,26 @@ class SpaceViewModel @Inject constructor(
             }
 
             // Fall back to the newest video's cover for folders the API left
-            // blank. Capped: each lookup is one request, and a user with 40
-            // folders must not turn one screen into 40 calls.
+            // blank. Every folder is covered now, in small concurrent batches:
+            // the list endpoint reports no cover for most folders, and the
+            // official app shows the first video's artwork on all of them, so a
+            // cap of six left most of a 20-folder page as grey placeholders.
             val blank = _state.value.folders.filter { coverOf(it, _state.value.folderCovers).isBlank() }
             if (blank.isNotEmpty()) {
-                val fetched = blank.take(MAX_COVER_LOOKUPS).mapNotNull { folder ->
-                    val id = folderKey(folder)
-                    if (id <= 0) return@mapNotNull null
-                    val cover = (repository.favResources(id) as? Result.Ok)
-                        ?.value?.medias?.firstOrNull()?.cover
-                        .orEmpty()
-                    cover.takeIf { it.isNotBlank() }?.let { id to it }
-                }.toMap()
+                val ids = blank.map(::folderKey).filter { it > 0 }
+                val fetched = HashMap<Long, String>()
+                ids.chunked(COVER_LOOKUP_BATCH).forEach { batch ->
+                    val results = batch.map { id ->
+                        async {
+                            id to (repository.favResources(id) as? Result.Ok)
+                                ?.value?.medias?.firstOrNull()?.cover
+                                .orEmpty()
+                        }
+                    }.map { it.await() }
+                    results.forEach { (id, cover) ->
+                        if (cover.isNotBlank()) fetched[id] = cover
+                    }
+                }
                 if (fetched.isNotEmpty()) {
                     _state.update { it.copy(folderCovers = it.folderCovers + fetched) }
                 }
@@ -313,7 +321,8 @@ class SpaceViewModel @Inject constructor(
                             seasonId = item.seasonId,
                             title = item.title.ifBlank { "未命名" },
                             cover = item.cover,
-                            progress = item.newEp?.desc.orEmpty().trim(),
+                            progress = item.newEp?.desc.orEmpty().trim()
+                                .ifBlank { item.newEp?.indexShow.orEmpty().trim() },
                         )
                     }
                     _state.update { it.copy(bangumi = items, bangumiLoaded = true) }
@@ -459,10 +468,13 @@ class SpaceViewModel @Inject constructor(
 
     private companion object {
         /**
-         * How many folder-cover lookups one space load may make. Each is a
-         * request, and a user with 40 folders must not turn one screen into 40.
+         * How many folder-cover lookups run at once.
+         *
+         * Every folder gets a cover now (the list endpoint leaves most blank),
+         * so the requests are batched rather than capped: four at a time keeps a
+         * 20-folder page quick without firing 20 requests in the same instant.
          */
-        const val MAX_COVER_LOOKUPS = 6
+        const val COVER_LOOKUP_BATCH = 4
 
         /** `x/space/like/video`: 用户隐私设置未公开. */
         const val LIKED_PRIVATE_CODE = 53013

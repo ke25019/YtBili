@@ -77,6 +77,14 @@ data class BangumiFollowItem(
 data class BangumiNewEp(
     @Serializable(with = FlexibleTextSerializer::class)
     val desc: String = "",
+    /**
+     * "全28话" / "更新至第12话".
+     *
+     * The newer payload answers this instead of `desc`, and reading only `desc`
+     * left every 番剧 card without its progress line.
+     */
+    @Serializable(with = FlexibleTextSerializer::class)
+    @SerialName("index_show") val indexShow: String = "",
 )
 
 /**

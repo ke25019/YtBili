@@ -734,6 +734,29 @@ interface BiliApi {
     @GET("x/dm/filter/user")
     suspend fun danmakuFilterWords(): BiliResponse<JsonElement>
 
+    /**
+     * Adds one 屏蔽词 to the account.
+     *
+     * Verified against the live endpoint: without a session it answers
+     * `-101 账号未登录`, so the path exists. `type` is 0 关键词 / 1 正则 and the
+     * word itself goes in `filter` (no surrounding slashes for a regex).
+     */
+    @FormUrlEncoded
+    @POST("x/dm/filter/user/add")
+    suspend fun addDanmakuFilterWord(
+        @Field("type") type: Int,
+        @Field("filter") filter: String,
+        @Field("csrf") csrf: String,
+    ): BiliResponse<JsonElement>
+
+    /** Removes one rule by the id that [danmakuFilterWords] reported. */
+    @FormUrlEncoded
+    @POST("x/dm/filter/user/del")
+    suspend fun deleteDanmakuFilterWord(
+        @Field("id") id: Long,
+        @Field("csrf") csrf: String,
+    ): BiliResponse<JsonElement>
+
     @GET("x/v3/fav/resource/list")
     suspend fun favResources(
         @Query("media_id") mediaId: Long,

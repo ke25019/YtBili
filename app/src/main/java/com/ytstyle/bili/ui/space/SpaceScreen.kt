@@ -1008,7 +1008,9 @@ private fun FolderCard(
         ) {
             if (cover.isNotBlank()) {
                 AsyncImage(
-                    model = cover.toThumbUrl(),
+                    // Original: same reason as the 追番 grid — the resized
+                    // rendition is not served for every archive cover.
+                    model = cover.toSecureUrl(),
                     contentDescription = folder.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -1172,7 +1174,11 @@ private fun BangumiGrid(items: List<SpaceBangumi>, onBangumiClick: (SpaceBangumi
                                 .background(AppTheme.colors.surfaceElevated),
                         ) {
                             AsyncImage(
-                                model = item.cover.toThumbUrl(),
+                                // Original file, not the `@480w_…` rendition: the
+                                // bangumi CDN serves that variant for some posters
+                                // and silently fails for others, which is why these
+                                // cards came out as empty grey boxes.
+                                model = item.cover.toSecureUrl(),
                                 contentDescription = item.title,
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier.fillMaxSize(),

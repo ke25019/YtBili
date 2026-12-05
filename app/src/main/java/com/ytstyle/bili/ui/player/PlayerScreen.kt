@@ -348,7 +348,7 @@ fun PlayerScreen(
      * it: it did the same rotation, only without hiding the system bars, so the
      * two buttons disagreed about nothing but chrome.
      */
-    DisposableEffect(isFullscreen, exitLandscapeRequested) {
+    DisposableEffect(isFullscreen, landscape, exitLandscapeRequested) {
         when {
             isFullscreen -> {
                 activity?.requestedOrientation =
@@ -362,6 +362,15 @@ fun PlayerScreen(
             exitLandscapeRequested -> {
                 activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 SystemBarsState.hidden = false
+            }
+
+            // Auto-rotate put the window on its side: this is landscape playback
+            // just as much as the 全屏 button is, so the navigation bar goes away
+            // here too. Leaving it up put the three virtual keys down the right
+            // edge of the picture, on top of the video.
+            landscape -> {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                SystemBarsState.hidden = true
             }
 
             else -> {
@@ -1048,6 +1057,8 @@ fun PlayerScreen(
                                     viewModel.setDanmakuSyncEnabled(!state.danmakuSyncEnabled)
                                 },
                                 onSync = viewModel::syncDanmakuFilter,
+                                onUpload = viewModel::uploadDanmakuWords,
+                                onDeleteWord = viewModel::deleteDanmakuWord,
                             )
                         }
                     }

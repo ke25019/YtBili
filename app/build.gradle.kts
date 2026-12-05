@@ -165,8 +165,14 @@ android {
         // longer revealed the controls. Tap-to-copy now runs through the
         // player's own tap handler. Also caps 强行播放 recovery so an
         // undecodable 4K stream falls back a tier instead of looping on errors.
-        versionCode = 40
-        versionName = "1.16.1-beta"
+        //
+        // 1.16.2-beta: 清理缓存 moved to 关于 and now clears *temp* files only
+        // (downloads keep their own 清空 button), landscape playback hides the
+        // navigation bar, bangumi and folder covers load the original file
+        // instead of the resized rendition, and the two 屏蔽词 lists are merged
+        // with upload/delete against Bilibili's own filter API.
+        versionCode = 41
+        versionName = "1.16.2-beta"
 
         vectorDrawables { useSupportLibrary = true }
     }

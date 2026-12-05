@@ -66,6 +66,7 @@ import com.ytstyle.bili.data.settings.AudioPreference
 import com.ytstyle.bili.data.settings.AutoplayMode
 import com.ytstyle.bili.data.settings.ExternalCacheMode
 import com.ytstyle.bili.data.settings.ThemeMode
+import com.ytstyle.bili.data.settings.cloudWordTexts
 import com.ytstyle.bili.data.update.UpdateChannel
 import com.ytstyle.bili.ui.player.DanmakuMode
 import com.ytstyle.bili.ui.player.DanmakuSettingsPanel
@@ -179,7 +180,10 @@ fun SettingsScreen(
     val cacheAutoClean by viewModel.cacheAutoClean.collectAsStateWithLifecycle()
     val cacheKeepDays by viewModel.cacheKeepDays.collectAsStateWithLifecycle()
     val cacheCleanMessage by viewModel.cacheCleanMessage.collectAsStateWithLifecycle()
-    val cacheSize by viewModel.cacheSize.collectAsStateWithLifecycle()
+    val tempCacheSize by viewModel.tempCacheSize.collectAsStateWithLifecycle()
+    val downloadsSize by viewModel.downloadsSize.collectAsStateWithLifecycle()
+    /** Only the 关于 page shows the message; the cache page has its own line. */
+    var cacheCleanMessageShown by remember { mutableStateOf(false) }
 
     // Sampled when the page opens: the user is here to change a preference, and
     // a live subscription would only add a moving label to a settings screen.
@@ -256,45 +260,20 @@ fun SettingsScreen(
                 }
 
                 SettingsPage.OfflineCache -> {
-                    SectionTitle("离线缓存")
+                    SectionTitle("已下载视频")
 
-                    // 自动清理 and 手动清理 sit above the import options: they act
-                    // on this app's own downloads, which is the part the user can
-                    // always free up, whereas reading another client's cache is
-                    // the optional extra below.
-                    SwitchRow(
-                        "自动清理旧缓存",
-                        "打开应用时删除超过保留天数的缓存",
-                        cacheAutoClean,
-                        viewModel::setCacheAutoClean,
-                    )
-                    if (cacheAutoClean) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "保留最近",
-                            color = AppTheme.colors.onBackgroundSecondary,
-                            fontSize = 12.sp,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(7, 30, 90, 180).forEach { days ->
-                                PickChip(
-                                    label = "$days 天",
-                                    selected = cacheKeepDays == days,
-                                    onClick = { viewModel.setCacheKeepDays(days) },
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
+                    // 清空 is the destructive action, so it lives with the videos it
+                    // deletes. 清理缓存 — the temp files, the harmless kind — moved
+                    // to 关于; keeping both on one page made "清理缓存" look like it
+                    // would only free space while it actually removed downloads.
                     Text(
-                        text = "已缓存 ${formatBytes(cacheSize)}",
+                        text = "占用 ${formatBytes(downloadsSize)}",
                         color = AppTheme.colors.onBackgroundSecondary,
                         fontSize = 12.sp,
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "立即清理全部缓存",
+                        text = "清空全部已下载视频",
                         color = YtColors.Red,
                         fontSize = 13.sp,
                         modifier = Modifier
@@ -584,9 +563,10 @@ fun SettingsScreen(
                         showColor = showColor,
                         showAdvanced = showAdvanced,
                         keywords = keywords,
-                        syncedWords = syncedKeywords.lines()
-                            .map { it.trim() }
-                            .filter { it.isNotEmpty() },
+                        // The stored list now carries `id:type:text` per line so a
+                        // word can be deleted on Bilibili's side too; only the
+                        // display text belongs in the panel.
+                        syncedWords = cloudWordTexts(syncedKeywords),
                         syncEnabled = syncEnabled,
                         syncing = syncing,
                         syncMessage = syncMessage,
@@ -597,6 +577,8 @@ fun SettingsScreen(
                             viewModel.setDanmakuSyncEnabled(!syncEnabled)
                         },
                         onSync = viewModel::syncDanmakuFilter,
+                        onUpload = viewModel::uploadDanmakuWords,
+                        onDeleteWord = viewModel::deleteDanmakuWord,
                     )
                 }
 
@@ -729,6 +711,62 @@ fun SettingsScreen(
                     InfoRow("版本", BuildConfig.VERSION_NAME)
                     InfoRow("构建", if (BuildConfig.DEBUG) "debug" else "release")
                     InfoRow("开源地址", "github.com/ke25019/YtBili")
+
+                    Spacer(Modifier.height(18.dp))
+                    SectionTitle("缓存")
+                    // 这里清的是应用运行产生的临时文件（图片缓存等），不是已下载的视频。
+                    // 视频由「离线缓存」页管理，两者分开才不会一按「清理缓存」就丢内容。
+                    Text(
+                        text = "临时文件占用 ${formatBytes(tempCacheSize)}",
+                        color = AppTheme.colors.onBackgroundSecondary,
+                        fontSize = 12.sp,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "立即清理缓存",
+                        color = YtColors.Red,
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                cacheCleanMessageShown = true
+                                viewModel.clearTempCache()
+                            }
+                            .padding(vertical = 6.dp),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    SwitchRow(
+                        "打开应用时自动清理",
+                        if (cacheAutoClean) {
+                            "删除超过保留天数的临时文件"
+                        } else {
+                            "只在手动点击时清理"
+                        },
+                        cacheAutoClean,
+                        viewModel::setCacheAutoClean,
+                    )
+                    if (cacheAutoClean) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(7, 30, 90, 180).forEach { days ->
+                                PickChip(
+                                    label = "$days 天",
+                                    selected = cacheKeepDays == days,
+                                    onClick = { viewModel.setCacheKeepDays(days) },
+                                )
+                            }
+                        }
+                    }
+                    if (cacheCleanMessageShown) {
+                        cacheCleanMessage?.let { message ->
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = message,
+                                color = AppTheme.colors.onBackgroundSecondary,
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
 
                     Spacer(Modifier.height(16.dp))
                     SectionTitle("更新")
